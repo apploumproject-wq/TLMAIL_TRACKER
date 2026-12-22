@@ -41,9 +41,6 @@ jobs:
       - name: Bundle Worker without deploying
         run: bunx wrangler@latest deploy --dry-run --outdir .wrangler/deploy
 
-      - name: Run agent and D1 integration smoke test
-        run: bash scripts/smoke-test-cloudflare.sh
-
       - name: Apply D1 migrations to a local test database
         run: bunx wrangler@latest d1 migrations apply tlmail-tracking --local --force
 
@@ -87,3 +84,23 @@ jobs:
             --data '{"email":"ci@example.test","password":"Test-password-2026!"}')
           cat /tmp/tlmail-login.json
           test "$login_status" = "200"
+
+      - name: Run agent and D1 integration smoke test
+        shell: bash
+        run: |
+          bunx wrangler@latest dev --local --port 8791 --ip 127.0.0.1 > .wrangler/integration.log 2>&1 &
+          worker_pid=$!
+          trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
+          healthy=false
+          for attempt in $(seq 1 15); do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:8791/api/health > /dev/null; then
+              healthy=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$healthy" != true ]; then
+            cat .wrangler/integration.log
+            exit 1
+          fi
+          BASE_URL=http://127.0.0.1:8791 bash scripts/smoke-test-cloudflare.sh
