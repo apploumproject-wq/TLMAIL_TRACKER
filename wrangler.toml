@@ -16,3 +16,6 @@ migrations_dir = "./server/db/migrations"
 
 [limits]
 cpu_ms = 10
+
+[alias]
+iconv-lite = "./server/shims/iconv-lite.js"
