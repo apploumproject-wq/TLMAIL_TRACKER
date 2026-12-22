@@ -78,7 +78,7 @@ export function AuthGate({ needsSetup, onAuthenticated }: AuthGateProps) {
           </div>
           <div className="flex items-start gap-2.5">
             <Lock className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
-            <span>Base SQLite locale prête pour une migration future vers Cloudflare D1.</span>
+            <span>Stockage centralisé des métadonnées de flux, sans lecture du contenu des e-mails.</span>
           </div>
         </div>
       </div>
