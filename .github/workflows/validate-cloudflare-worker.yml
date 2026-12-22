@@ -1,0 +1,42 @@
+name: Validate Cloudflare Worker
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cloudflare-migration
+    paths:
+      - "worker.ts"
+      - "cloudflare-env.d.ts"
+      - "wrangler.toml"
+      - "server/**"
+      - "src/**"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/validate-cloudflare-worker.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript validation
+        run: bun run lint
+
+      - name: Build frontend assets
+        run: bun run build
+
+      - name: Bundle Worker without deploying
+        run: bunx wrangler@latest deploy --dry-run --outdir .wrangler/deploy
