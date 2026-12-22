@@ -123,6 +123,20 @@ Voir `.env.example` :
 
 ## Déploiement Cloudflare (Workers + D1)
 
+### Déploiement automatisé depuis GitHub
+
+Après avoir créé D1 et remplacé son identifiant dans `wrangler.toml` :
+
+1. Créer un API Token dans le **nouveau compte Cloudflare** avec les droits Account **Workers Scripts: Edit**, **D1: Edit** et **Account Settings: Read**.
+2. Dans GitHub, ouvrir **Settings → Secrets and variables → Actions** et ajouter :
+   - `CLOUDFLARE_API_TOKEN`
+   - `CLOUDFLARE_ACCOUNT_ID`
+3. Dans Cloudflare, configurer aussi les secrets Worker `INITIAL_ADMIN_SETUP_KEY` et `AGENT_ENROLLMENT_KEY`.
+4. Dans GitHub, ouvrir **Actions → Deploy TLMail Tracking to Cloudflare → Run workflow**.
+
+Le workflow applique les migrations distantes, compile l'interface et déploie le Worker. Il est manuel : aucun déploiement Cloudflare automatique n'est lancé à chaque commit.
+
+
 La version Cloudflare utilise le même frontend React et les mêmes routes Express que la version locale, mais remplace SQLite par Cloudflare D1. Le Worker sert les routes API et Cloudflare Static Assets sert les fichiers du dossier `dist/`.
 
 ### Préparation du compte Cloudflare dédié
