@@ -32,7 +32,7 @@ installation_id="$(printf '%s' "$agent_json" | jq -r '.installationId')"
 test -n "$agent_token" && test "$agent_token" != "null"
 
 cat > /tmp/tlmail-discovery.json <<'JSON'
-{"mailboxes":[{"email":"ci-mailbox@example.test","folders":[{"fullPath":"Boîte de réception","currentMessageCount":1},{"fullPath":"Boîte de réception\\1 - À traiter","currentMessageCount":0}]}]}
+{"mailboxes":[{"email":"ci-mailbox@example.test","folders":[{"fullPath":"Boîte de réception","currentMessageCount":1},{"fullPath":"Boîte de réception/1 - À traiter","currentMessageCount":0}]}]}
 JSON
 
 api -X POST "$BASE_URL/api/agent/discovery" \
@@ -44,7 +44,7 @@ api -X POST "$BASE_URL/api/agent/discovery" \
 api "$BASE_URL/api/folders?origin=real" \
   -H "Authorization: Bearer $ADMIN_TOKEN" > /tmp/tlmail-folders.json
 inbox_id="$(jq -r '.folders[] | select(.mailboxEmail == "ci-mailbox@example.test" and .fullPath == "Boîte de réception") | .id' /tmp/tlmail-folders.json | head -n1)"
-target_id="$(jq -r '.folders[] | select(.mailboxEmail == "ci-mailbox@example.test" and .fullPath == "Boîte de réception\\1 - À traiter") | .id' /tmp/tlmail-folders.json | head -n1)"
+target_id="$(jq -r '.folders[] | select(.mailboxEmail == "ci-mailbox@example.test" and .fullPath == "Boîte de réception/1 - À traiter") | .id' /tmp/tlmail-folders.json | head -n1)"
 test -n "$inbox_id" && test "$inbox_id" != "null"
 test -n "$target_id" && test "$target_id" != "null"
 
@@ -56,7 +56,7 @@ api -X PATCH "$BASE_URL/api/folders/$target_id" \
   -H 'Content-Type: application/json' --data '{"isMonitored":true}' > /dev/null
 
 cat > /tmp/tlmail-sync-first.json <<'JSON'
-{"idempotencyKey":"ci-sync-001","mailboxEmail":"ci-mailbox@example.test","syncedAt":"2026-12-22T16:00:00.000Z","folders":[{"fullPath":"Boîte de réception","messageCount":1},{"fullPath":"Boîte de réception\\1 - À traiter","messageCount":0}],"newMessages":[{"internetMessageId":"<ci-message-001@example.test>","entryId":"ci-entry-001","folderPath":"Boîte de réception","receivedAt":"2026-12-22T15:59:00.000Z"}]}
+{"idempotencyKey":"ci-sync-001","mailboxEmail":"ci-mailbox@example.test","syncedAt":"2026-12-22T16:00:00.000Z","folders":[{"fullPath":"Boîte de réception","messageCount":1},{"fullPath":"Boîte de réception/1 - À traiter","messageCount":0}],"newMessages":[{"internetMessageId":"<ci-message-001@example.test>","entryId":"ci-entry-001","folderPath":"Boîte de réception","receivedAt":"2026-12-22T15:59:00.000Z"}]}
 JSON
 
 api -X POST "$BASE_URL/api/agent/sync" \
@@ -74,7 +74,7 @@ api -X POST "$BASE_URL/api/agent/sync" \
 test "$(jq -r '.duplicate' /tmp/tlmail-sync-duplicate.json)" = "true"
 
 cat > /tmp/tlmail-sync-move.json <<'JSON'
-{"idempotencyKey":"ci-sync-002","mailboxEmail":"ci-mailbox@example.test","syncedAt":"2026-12-22T16:02:00.000Z","movedMessages":[{"internetMessageId":"<ci-message-001@example.test>","entryId":"ci-entry-001","fromFolderPath":"Boîte de réception","toFolderPath":"Boîte de réception\\1 - À traiter","movedAt":"2026-12-22T16:01:00.000Z","receivedAt":"2026-12-22T15:59:00.000Z"}]}
+{"idempotencyKey":"ci-sync-002","mailboxEmail":"ci-mailbox@example.test","syncedAt":"2026-12-22T16:02:00.000Z","movedMessages":[{"internetMessageId":"<ci-message-001@example.test>","entryId":"ci-entry-001","fromFolderPath":"Boîte de réception","toFolderPath":"Boîte de réception/1 - À traiter","movedAt":"2026-12-22T16:01:00.000Z","receivedAt":"2026-12-22T15:59:00.000Z"}]}
 JSON
 
 api -X POST "$BASE_URL/api/agent/sync" \
@@ -84,4 +84,4 @@ api -X POST "$BASE_URL/api/agent/sync" \
   --data-binary @/tmp/tlmail-sync-move.json > /tmp/tlmail-sync-move-result.json
 test "$(jq -r '.movedMessagesCount' /tmp/tlmail-sync-move-result.json)" = "1"
 
-printf 'D1 smoke test passed: admin login, company/mailbox, agent discovery, new message, idempotent retry, and folder move.\\n'
+printf '%s\n' 'D1 smoke test passed: admin login, company/mailbox, agent discovery, new message, idempotent retry, and folder move.'
