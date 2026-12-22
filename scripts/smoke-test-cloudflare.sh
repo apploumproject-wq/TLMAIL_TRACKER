@@ -84,4 +84,17 @@ api -X POST "$BASE_URL/api/agent/sync" \
   --data-binary @/tmp/tlmail-sync-move.json > /tmp/tlmail-sync-move-result.json
 test "$(jq -r '.movedMessagesCount' /tmp/tlmail-sync-move-result.json)" = "1"
 
-printf '%s\n' 'D1 smoke test passed: admin login, company/mailbox, agent discovery, new message, idempotent retry, and folder move.'
+sed 's/ci-sync-002/ci-sync-003/' /tmp/tlmail-sync-move.json > /tmp/tlmail-sync-move-retry.json
+api -X POST "$BASE_URL/api/agent/sync" \
+  -H "Authorization: Bearer $agent_token" \
+  -H "X-Installation-Id: $installation_id" \
+  -H 'Content-Type: application/json' \
+  --data-binary @/tmp/tlmail-sync-move-retry.json > /tmp/tlmail-sync-move-retry-result.json
+test "$(jq -r '.movedMessagesCount' /tmp/tlmail-sync-move-retry-result.json)" = "0"
+
+api "$BASE_URL/api/events?origin=real&mailboxId=$mailbox_id" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" > /tmp/tlmail-events.json
+test "$(jq '[.events[] | select(.eventType == "new_message")] | length' /tmp/tlmail-events.json)" = "1"
+test "$(jq '[.events[] | select(.eventType == "message_moved")] | length' /tmp/tlmail-events.json)" = "1"
+
+printf '%s\n' 'D1 smoke test passed: admin login, mailbox discovery, new message, idempotent retries, and folder movement.'
