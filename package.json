@@ -9,7 +9,12 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "cf:deploy": "npx wrangler@latest deploy",
+    "cf:db:create": "npx wrangler@latest d1 create tlmail-tracking",
+    "cf:db:migrate:local": "npx wrangler@latest d1 migrations apply tlmail-tracking --local",
+    "cf:db:migrate:remote": "npx wrangler@latest d1 migrations apply tlmail-tracking --remote",
+    "cf:types": "npx wrangler@latest types"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
