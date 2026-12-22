@@ -12,6 +12,7 @@ on:
       - "server/**"
       - "src/**"
       - "package.json"
+      - "scripts/smoke-test-cloudflare.sh"
       - "bun.lock"
       - ".github/workflows/validate-cloudflare-worker.yml"
 
