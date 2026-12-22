@@ -1,0 +1,723 @@
+import 'dotenv/config';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import { SqliteAdapter } from './server/db/sqlite-adapter.ts';
+import { runMigrations } from './server/db/migrator.ts';
+import { TrackingRepository } from './server/db/repository.ts';
+import { clearDemoData, seedDemoData } from './server/db/demo-seed.ts';
+import {
+  constantTimeEqualHex,
+  escapeCsvCell,
+  hashPassword,
+  sha256Hex,
+  verifyPassword,
+} from './server/security.ts';
+import type { DataOrigin, EventType, UserSummary } from './src/types.ts';
+
+interface AuthedRequest extends Request {
+  currentUser?: UserSummary;
+  sessionToken?: string;
+  currentAgent?: {
+    id: string;
+    installationId: string;
+    displayName: string;
+    dataOrigin: DataOrigin;
+  };
+}
+
+const PORT = Number(process.env.PORT || 3000);
+const DB_PATH = process.env.DB_PATH || './data/tlmail-tracking.sqlite';
+
+const sqlite = new SqliteAdapter(DB_PATH);
+await runMigrations(sqlite);
+const repo = new TrackingRepository(sqlite, sqlite.dbPath);
+
+const app = express();
+app.set('trust proxy', true);
+app.use(express.json({ limit: '5mb' }));
+
+// En-têtes de sécurité de base (compatibles iframe AI Studio)
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+// -----------------------------------------------------------------------------
+// Utilitaires de validation & d'authentification
+// -----------------------------------------------------------------------------
+function parseOrigin(value: unknown): DataOrigin {
+  return value === 'demo' ? 'demo' : 'real';
+}
+
+function parseEventType(value: unknown): EventType | undefined {
+  const allowed: EventType[] = [
+    'new_message',
+    'message_moved',
+    'message_detected',
+    'sync_completed',
+    'agent_disconnected',
+  ];
+  return typeof value === 'string' && allowed.includes(value as EventType)
+    ? (value as EventType)
+    : undefined;
+}
+
+function extractBearerToken(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  const token = header.slice('Bearer '.length).trim();
+  return token.length > 0 ? token : null;
+}
+
+async function requireUser(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'Authentification requise.' });
+      return;
+    }
+    const user = await repo.getUserBySessionToken(token);
+    if (!user) {
+      res.status(401).json({ error: 'Session invalide ou expirée.' });
+      return;
+    }
+    req.currentUser = user;
+    req.sessionToken = token;
+    next();
+  } catch {
+    res.status(500).json({ error: 'Erreur lors de la vérification de session.' });
+  }
+}
+
+async function requireAgent(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.status(401).json({ error: 'Jeton d’agent manquant (en-tête Authorization: Bearer).' });
+      return;
+    }
+    const installationId =
+      typeof req.headers['x-installation-id'] === 'string'
+        ? req.headers['x-installation-id']
+        : null;
+    const agent = await repo.authenticateAgent(token, installationId);
+    if (!agent) {
+      res.status(401).json({ error: 'Jeton d’agent invalide, révoqué ou identifiant d’installation discordant.' });
+      return;
+    }
+    req.currentAgent = agent;
+    next();
+  } catch {
+    res.status(500).json({ error: 'Erreur lors de l’authentification de l’agent.' });
+  }
+}
+
+const setupSchema = z.object({
+  email: z.string().email('Adresse e-mail invalide.').max(200),
+  displayName: z.string().min(2, 'Nom trop court.').max(120),
+  password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(200),
+});
+
+const loginSchema = z.object({
+  email: z.string().email('Adresse e-mail invalide.'),
+  password: z.string().min(1, 'Mot de passe requis.'),
+});
+
+const companyCreateSchema = z.object({
+  origin: z.enum(['real', 'demo']).optional(),
+  name: z.string().min(2, 'Raison sociale requise.').max(150),
+  siret: z.string().max(40).optional().nullable(),
+  contactName: z.string().max(120).optional().nullable(),
+  contactEmail: z.string().email('E-mail contact invalide.').optional().nullable().or(z.literal('')),
+  notes: z.string().max(1000).optional().nullable(),
+});
+
+const companyUpdateSchema = z.object({
+  name: z.string().min(2).max(150).optional(),
+  siret: z.string().max(40).optional().nullable(),
+  contactName: z.string().max(120).optional().nullable(),
+  contactEmail: z.string().email('E-mail contact invalide.').optional().nullable().or(z.literal('')),
+  notes: z.string().max(1000).optional().nullable(),
+  isActive: z.boolean().optional(),
+});
+
+const mailboxCreateSchema = z.object({
+  origin: z.enum(['real', 'demo']).optional(),
+  companyId: z.string().min(1),
+  email: z.string().email('Adresse e-mail professionnelle invalide.').max(200),
+  displayName: z.string().max(120).optional().nullable(),
+  monitoringEnabled: z.boolean().optional(),
+});
+
+const mailboxUpdateSchema = z.object({
+  companyId: z.string().min(1).optional(),
+  displayName: z.string().max(120).optional().nullable(),
+  monitoringEnabled: z.boolean().optional(),
+});
+
+const agentRegisterSchema = z.object({
+  installationId: z.string().min(3).max(120).optional(),
+  hostname: z.string().min(1, 'Nom du poste requis.').max(150),
+  displayName: z.string().max(150).optional(),
+  windowsUser: z.string().max(120).optional().nullable(),
+  outlookVersion: z.string().max(120).optional().nullable(),
+  agentVersion: z.string().max(40).optional().nullable(),
+});
+
+const agentDiscoverySchema = z.object({
+  mailboxes: z
+    .array(
+      z.object({
+        email: z.string().email().max(200),
+        folders: z
+          .array(
+            z.object({
+              externalFolderId: z.string().max(300).optional().nullable(),
+              fullPath: z.string().min(1).max(600),
+              name: z.string().max(200).optional(),
+              currentMessageCount: z.number().int().min(0).optional(),
+            }),
+          )
+          .max(2000),
+      }),
+    )
+    .max(200),
+});
+
+const agentSyncSchema = z.object({
+  idempotencyKey: z.string().min(3).max(160).optional(),
+  mailboxEmail: z.string().email().max(200),
+  syncedAt: z.string().max(80).optional(),
+  folders: z
+    .array(
+      z.object({
+        fullPath: z.string().min(1).max(600),
+        externalFolderId: z.string().max(300).optional().nullable(),
+        name: z.string().max(200).optional(),
+        messageCount: z.number().int().min(0),
+      }),
+    )
+    .max(2000)
+    .optional(),
+  newMessages: z
+    .array(
+      z.object({
+        internetMessageId: z.string().max(400).optional().nullable(),
+        entryId: z.string().max(400).optional().nullable(),
+        fingerprint: z.string().max(128).optional().nullable(),
+        folderPath: z.string().min(1).max(600),
+        receivedAt: z.string().max(80).optional().nullable(),
+      }),
+    )
+    .max(5000)
+    .optional(),
+  movedMessages: z
+    .array(
+      z.object({
+        internetMessageId: z.string().max(400).optional().nullable(),
+        entryId: z.string().max(400).optional().nullable(),
+        fingerprint: z.string().max(128).optional().nullable(),
+        fromFolderPath: z.string().min(1).max(600),
+        toFolderPath: z.string().min(1).max(600),
+        movedAt: z.string().max(80).optional().nullable(),
+        receivedAt: z.string().max(80).optional().nullable(),
+      }),
+    )
+    .max(5000)
+    .optional(),
+  presentMessages: z
+    .array(
+      z.object({
+        internetMessageId: z.string().max(400).optional().nullable(),
+        entryId: z.string().max(400).optional().nullable(),
+        fingerprint: z.string().max(128).optional().nullable(),
+        folderPath: z.string().min(1).max(600),
+        receivedAt: z.string().max(80).optional().nullable(),
+      }),
+    )
+    .max(5000)
+    .optional(),
+});
+
+// -----------------------------------------------------------------------------
+// Routes Santé & Authentification Utilisateur
+// -----------------------------------------------------------------------------
+app.get('/api/health', (_req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'TLMail Tracking',
+    database: sqlite.driver,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/api/auth/status', async (req, res) => {
+  const userCount = await repo.countUsers();
+  const token = extractBearerToken(req);
+  const user = token ? await repo.getUserBySessionToken(token) : null;
+  res.json({
+    needsSetup: userCount === 0,
+    authenticated: Boolean(user),
+    user,
+  });
+});
+
+app.post('/api/auth/setup', async (req, res) => {
+  const userCount = await repo.countUsers();
+  if (userCount > 0) {
+    res.status(409).json({ error: 'Le compte administrateur initial est déjà configuré.' });
+    return;
+  }
+  const parsed = setupSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides.' });
+    return;
+  }
+  const passwordHash = await hashPassword(parsed.data.password);
+  const user = await repo.createUser({
+    email: parsed.data.email,
+    displayName: parsed.data.displayName,
+    passwordHash,
+    role: 'admin',
+  });
+  const session = await repo.createSession(user.id);
+  res.status(201).json({ token: session.token, expiresAt: session.expiresAt, user });
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  const parsed = loginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Identifiants invalides.' });
+    return;
+  }
+  const existing = await repo.findUserByEmail(parsed.data.email);
+  if (!existing) {
+    res.status(401).json({ error: 'Adresse e-mail ou mot de passe incorrect.' });
+    return;
+  }
+  const ok = await verifyPassword(parsed.data.password, existing.passwordHash);
+  if (!ok) {
+    res.status(401).json({ error: 'Adresse e-mail ou mot de passe incorrect.' });
+    return;
+  }
+  const session = await repo.createSession(existing.id);
+  res.json({
+    token: session.token,
+    expiresAt: session.expiresAt,
+    user: {
+      id: existing.id,
+      email: existing.email,
+      displayName: existing.displayName,
+      role: existing.role,
+      createdAt: existing.createdAt,
+      lastLoginAt: new Date().toISOString(),
+    },
+  });
+});
+
+app.post('/api/auth/logout', requireUser, async (req: AuthedRequest, res) => {
+  if (req.sessionToken) {
+    await repo.revokeSession(req.sessionToken);
+  }
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/me', requireUser, (req: AuthedRequest, res) => {
+  res.json({ user: req.currentUser });
+});
+
+// -----------------------------------------------------------------------------
+// API REST dédiée à l'Agent Windows
+// -----------------------------------------------------------------------------
+app.post('/api/agent/register', async (req, res) => {
+  const requiredKey = process.env.AGENT_ENROLLMENT_KEY?.trim();
+  if (requiredKey) {
+    const provided =
+      typeof req.headers['x-enrollment-key'] === 'string'
+        ? req.headers['x-enrollment-key'].trim()
+        : '';
+    if (!provided || !constantTimeEqualHex(sha256Hex(provided), sha256Hex(requiredKey))) {
+      res.status(401).json({ error: 'Clé d’enrôlement agent invalide ou manquante.' });
+      return;
+    }
+  }
+  const parsed = agentRegisterSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Requête d’enregistrement invalide.' });
+    return;
+  }
+  const result = await repo.registerAgent(parsed.data);
+  res.status(201).json({
+    installationId: result.agent.installationId,
+    token: result.token,
+    agent: result.agent,
+    notice: 'Conservez ce jeton de manière sécurisée sur le poste Windows : il ne sera plus affiché.',
+  });
+});
+
+app.get('/api/agent/config', requireAgent, async (req: AuthedRequest, res) => {
+  const agent = req.currentAgent!;
+  const config = await repo.getAgentConfig(agent.dataOrigin);
+  res.json(config);
+});
+
+app.post('/api/agent/discovery', requireAgent, async (req: AuthedRequest, res) => {
+  const parsed = agentDiscoverySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Inventaire de dossiers invalide.' });
+    return;
+  }
+  const agent = req.currentAgent!;
+  const summary = await repo.processDiscovery(agent, parsed.data.mailboxes);
+  res.json({
+    ok: true,
+    ...summary,
+  });
+});
+
+app.post('/api/agent/sync', requireAgent, async (req: AuthedRequest, res) => {
+  const parsed = agentSyncSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Payload de synchronisation invalide.' });
+    return;
+  }
+  const agent = req.currentAgent!;
+  const result = await repo.processSync(agent, parsed.data);
+  if (!result.matched) {
+    res.status(202).json({
+      ok: true,
+      message: `L’adresse ${result.mailboxEmail} n’est pas encore associée à une entreprise dans TLMail Tracking.`,
+      ...result,
+    });
+    return;
+  }
+  res.json({ ok: true, ...result });
+});
+
+app.get('/api/agent/status', requireAgent, async (req: AuthedRequest, res) => {
+  const agent = req.currentAgent!;
+  const list = await repo.listAgents(agent.dataOrigin);
+  const current = list.find((a) => a.id === agent.id);
+  res.json({
+    ok: true,
+    serverTime: new Date().toISOString(),
+    agentStaleMinutes: repo.getAgentStaleMinutes(),
+    agent: current ?? null,
+  });
+});
+
+// -----------------------------------------------------------------------------
+// API Gestionnaire (authentification Bearer requise)
+// -----------------------------------------------------------------------------
+app.get('/api/dashboard', requireUser, async (req, res) => {
+  const origin = parseOrigin(req.query.origin);
+  const periodDays = Number(req.query.periodDays) || 7;
+  const data = await repo.getDashboardData({
+    origin,
+    companyId: typeof req.query.companyId === 'string' && req.query.companyId ? req.query.companyId : undefined,
+    mailboxId: typeof req.query.mailboxId === 'string' && req.query.mailboxId ? req.query.mailboxId : undefined,
+    folderId: typeof req.query.folderId === 'string' && req.query.folderId ? req.query.folderId : undefined,
+    eventType: parseEventType(req.query.eventType),
+    periodDays,
+  });
+  res.json(data);
+});
+
+app.get('/api/companies', requireUser, async (req, res) => {
+  const origin = parseOrigin(req.query.origin);
+  const companies = await repo.listCompanies(origin);
+  res.json({ companies });
+});
+
+app.post('/api/companies', requireUser, async (req, res) => {
+  const parsed = companyCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données entreprise invalides.' });
+    return;
+  }
+  const company = await repo.createCompany(parsed.data.origin ?? 'real', {
+    name: parsed.data.name,
+    siret: parsed.data.siret,
+    contactName: parsed.data.contactName,
+    contactEmail: parsed.data.contactEmail || null,
+    notes: parsed.data.notes,
+  });
+  res.status(201).json({ company });
+});
+
+app.patch('/api/companies/:id', requireUser, async (req, res) => {
+  const parsed = companyUpdateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données de mise à jour invalides.' });
+    return;
+  }
+  const updated = await repo.updateCompany(req.params.id, {
+    ...parsed.data,
+    contactEmail: parsed.data.contactEmail === '' ? null : parsed.data.contactEmail,
+  });
+  if (!updated) {
+    res.status(404).json({ error: 'Entreprise introuvable.' });
+    return;
+  }
+  res.json({ company: updated });
+});
+
+app.get('/api/mailboxes', requireUser, async (req, res) => {
+  const origin = parseOrigin(req.query.origin);
+  const companyId = typeof req.query.companyId === 'string' && req.query.companyId ? req.query.companyId : undefined;
+  const mailboxes = await repo.listMailboxes(origin, companyId);
+  res.json({ mailboxes });
+});
+
+app.post('/api/mailboxes', requireUser, async (req, res) => {
+  const parsed = mailboxCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données boîte mail invalides.' });
+    return;
+  }
+  try {
+    const mailbox = await repo.createMailbox(parsed.data.origin ?? 'real', parsed.data);
+    res.status(201).json({ mailbox });
+  } catch (err) {
+    res.status(409).json({ error: err instanceof Error ? err.message : 'Impossible de créer cette boîte mail.' });
+  }
+});
+
+app.patch('/api/mailboxes/:id', requireUser, async (req, res) => {
+  const parsed = mailboxUpdateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Mise à jour invalide.' });
+    return;
+  }
+  try {
+    const mailbox = await repo.updateMailbox(req.params.id, parsed.data);
+    if (!mailbox) {
+      res.status(404).json({ error: 'Boîte mail introuvable.' });
+      return;
+    }
+    res.json({ mailbox });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Impossible de modifier la boîte mail.' });
+  }
+});
+
+app.delete('/api/mailboxes/:id', requireUser, async (req, res) => {
+  const ok = await repo.deleteMailbox(req.params.id);
+  if (!ok) {
+    res.status(404).json({ error: 'Boîte mail introuvable.' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+app.get('/api/folders', requireUser, async (req, res) => {
+  const origin = parseOrigin(req.query.origin);
+  const mailboxId = typeof req.query.mailboxId === 'string' && req.query.mailboxId ? req.query.mailboxId : undefined;
+  const folders = await repo.listFolders(origin, mailboxId);
+  res.json({ folders });
+});
+
+app.patch('/api/folders/:id', requireUser, async (req, res) => {
+  const parsed = z.object({ isMonitored: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Champ isMonitored booléen requis.' });
+    return;
+  }
+  const folder = await repo.setFolderMonitored(req.params.id, parsed.data.isMonitored);
+  if (!folder) {
+    res.status(404).json({ error: 'Dossier introuvable.' });
+    return;
+  }
+  res.json({ folder });
+});
+
+app.post('/api/folders/bulk', requireUser, async (req, res) => {
+  const parsed = z
+    .object({
+      folderIds: z.array(z.string().min(1)).min(1).max(1000),
+      isMonitored: z.boolean(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Liste de dossiers invalide.' });
+    return;
+  }
+  const updatedCount = await repo.bulkSetFoldersMonitored(parsed.data.folderIds, parsed.data.isMonitored);
+  res.json({ ok: true, updatedCount });
+});
+
+app.get('/api/messages', requireUser, async (req, res) => {
+  const origin = parseOrigin(req.query.origin);
+  const messages = await repo.listMessagesWithJourneys(origin, {
+    companyId: typeof req.query.companyId === 'string' && req.query.companyId ? req.query.companyId : undefined,
+    mailboxId: typeof req.query.mailboxId === 'string' && req.query.mailboxId ? req.query.mailboxId : undefined,
+    folderId: typeof req.query.folderId === 'string' && req.query.folderId ? req.query.folderId : undefined,
+    limit: Number(req.query.limit) || 50,
+  });
+  res.json({ messages });
+});
+
+app.get('/api/events', requireUser, async (req, res) => {
+  const origin = parseOrigin(req.query.origin);
+  const events = await repo.listEvents({
+    origin,
+    companyId: typeof req.query.companyId === 'string' && req.query.companyId ? req.query.companyId : undefined,
+    mailboxId: typeof req.query.mailboxId === 'string' && req.query.mailboxId ? req.query.mailboxId : undefined,
+    folderPath: typeof req.query.folderPath === 'string' && req.query.folderPath ? req.query.folderPath : undefined,
+    eventType: parseEventType(req.query.eventType),
+    periodDays: Number(req.query.periodDays) || undefined,
+    search: typeof req.query.search === 'string' ? req.query.search : undefined,
+    limit: Number(req.query.limit) || 150,
+  });
+  res.json({ events });
+});
+
+app.get('/api/events/export', requireUser, async (req, res) => {
+  const origin = parseOrigin(req.query.origin);
+  const events = await repo.listEvents({
+    origin,
+    companyId: typeof req.query.companyId === 'string' && req.query.companyId ? req.query.companyId : undefined,
+    mailboxId: typeof req.query.mailboxId === 'string' && req.query.mailboxId ? req.query.mailboxId : undefined,
+    folderPath: typeof req.query.folderPath === 'string' && req.query.folderPath ? req.query.folderPath : undefined,
+    eventType: parseEventType(req.query.eventType),
+    periodDays: Number(req.query.periodDays) || undefined,
+    search: typeof req.query.search === 'string' ? req.query.search : undefined,
+    limit: 1000,
+  });
+
+  const headers = [
+    'Date (ISO)',
+    'Origine',
+    'Type événement',
+    'Entreprise',
+    'Boîte mail',
+    'Agent',
+    'Dossier source',
+    'Dossier destination',
+    'Méthode de rapprochement',
+    'Identifiant message',
+    'Résumé',
+  ];
+
+  const rows = events.map((ev) =>
+    [
+      ev.occurredAt,
+      ev.dataOrigin === 'demo' ? 'DEMO' : 'REEL',
+      ev.eventType,
+      ev.companyName ?? '',
+      ev.mailboxEmail ?? '',
+      ev.agentName ?? '',
+      ev.fromFolderPath ?? '',
+      ev.toFolderPath ?? '',
+      ev.reconciliationMethod ?? '',
+      ev.internetMessageId ?? '',
+      ev.summary,
+    ]
+      .map(escapeCsvCell)
+      .join(';'),
+  );
+
+  // BOM UTF-8 pour une ouverture propre dans Excel en français
+  const csv = `\uFEFF${headers.map(escapeCsvCell).join(';')}\r\n${rows.join('\r\n')}\r\n`;
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="tlmail-historique-${origin}-${new Date().toISOString().slice(0, 10)}.csv"`,
+  );
+  res.send(csv);
+});
+
+app.get('/api/agents', requireUser, async (req, res) => {
+  const origin = parseOrigin(req.query.origin);
+  const agents = await repo.listAgents(origin);
+  res.json({ agents, staleMinutes: repo.getAgentStaleMinutes() });
+});
+
+app.post('/api/agents', requireUser, async (req, res) => {
+  const parsed = agentRegisterSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données agent invalides.' });
+    return;
+  }
+  const result = await repo.registerAgent(parsed.data);
+  res.status(201).json({
+    agent: result.agent,
+    token: result.token,
+  });
+});
+
+app.post('/api/agents/:id/rotate-token', requireUser, async (req, res) => {
+  const result = await repo.rotateAgentToken(req.params.id);
+  if (!result) {
+    res.status(404).json({ error: 'Agent introuvable.' });
+    return;
+  }
+  res.json({ token: result.token });
+});
+
+app.post('/api/agents/:id/revoke', requireUser, async (req, res) => {
+  const ok = await repo.revokeAgent(req.params.id);
+  if (!ok) {
+    res.status(404).json({ error: 'Agent introuvable.' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+app.get('/api/sync-runs', requireUser, async (req, res) => {
+  const origin = parseOrigin(req.query.origin);
+  const syncRuns = await repo.listSyncRuns(origin, Number(req.query.limit) || 25);
+  res.json({ syncRuns });
+});
+
+app.get('/api/settings', requireUser, async (_req, res) => {
+  const settings = await repo.getSystemSettings();
+  res.json({ settings });
+});
+
+app.post('/api/demo/seed', requireUser, async (_req, res) => {
+  const result = await seedDemoData(sqlite);
+  res.json({ ok: true, ...result });
+});
+
+app.delete('/api/demo/clear', requireUser, async (_req, res) => {
+  const result = await clearDemoData(sqlite);
+  res.json({ ok: true, ...result });
+});
+
+// Gestion d'erreurs API JSON
+app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const message = err instanceof Error ? err.message : 'Erreur interne du serveur.';
+  console.error('[TLMail API]', message);
+  res.status(500).json({ error: 'Erreur interne du serveur.' });
+});
+
+// -----------------------------------------------------------------------------
+// Montage Vite (dev) ou fichiers statiques compilés (production)
+// -----------------------------------------------------------------------------
+const isProduction = process.env.NODE_ENV === 'production';
+
+if (!isProduction) {
+  const { createServer: createViteServer } = await import('vite');
+  const vite = await createViteServer({
+    server: { middlewareMode: true },
+    appType: 'spa',
+  });
+  app.use(vite.middlewares);
+} else {
+  const distPath = path.resolve(process.cwd(), 'dist');
+  if (fs.existsSync(distPath)) {
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+}
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`TLMail Tracking prêt sur http://0.0.0.0:${PORT} (SQLite: ${sqlite.dbPath})`);
+});

@@ -1,0 +1,6 @@
+{
+  "name": "TLMail Tracking",
+  "description": "Application web professionnelle de suivi des flux de courriers électroniques Outlook Classic par entreprise, boîte mail et dossier.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
