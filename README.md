@@ -50,7 +50,45 @@ Application web professionnelle de suivi des flux de courriers électroniques **
     └── MIGRATION_D1.md               # Guide de migration Cloudflare Pages / Workers / D1
 ```
 
-## Installation locale
+## Installation locale sur Windows (serveur initial)
+
+La première phase de déploiement utilise **ton PC comme serveur central** :
+- le tableau de bord et l'API tournent sur ton PC ;
+- la base centrale est un fichier SQLite situé dans `data/tlmail-tracking.sqlite` ;
+- les agents Windows des autres postes enverront leurs synchronisations vers l'adresse réseau de ce PC ;
+- le PC doit rester allumé et le serveur démarré pour recevoir les synchronisations.
+
+### Préparation (une seule fois)
+
+Prérequis : **Node.js 22 ou plus** et une connexion Internet pendant l'installation des dépendances. Aucun droit administrateur Windows n'est normalement requis si Node.js est déjà installé pour ton compte.
+
+1. Télécharger ou extraire le dépôt sur le PC qui hébergera TLMail Tracking.
+2. Ouvrir le dossier du projet.
+3. Double-cliquer sur `scripts/setup-local.bat`.
+4. Attendre la fin des contrôles TypeScript et de la compilation.
+
+Le script crée `.env` depuis `.env.example`, prépare le dossier `data`, installe les dépendances et compile l'interface. Il ne supprime pas une base existante.
+
+### Démarrer le serveur
+
+Double-cliquer sur `scripts/start-local.bat`. Laisser la fenêtre ouverte pendant l'utilisation, puis ouvrir **http://localhost:3000** sur ce PC. Au premier accès, créer le compte administrateur.
+
+Pour arrêter le serveur, utiliser `Ctrl+C` dans sa fenêtre.
+
+### Sauvegarde
+
+Arrêter le serveur avant de copier le fichier `data/tlmail-tracking.sqlite`. Sauvegarder également le fichier `.env` dans un emplacement privé : il peut contenir des paramètres secrets. Ne jamais publier ces deux fichiers dans GitHub.
+
+### Accès des autres postes
+
+Le serveur écoute sur les interfaces réseau du PC. Pour connecter un agent depuis un autre poste, il faudra utiliser l'adresse IP locale du PC (par exemple `http://192.168.x.x:3000`) et autoriser le port 3000 sur le réseau privé Windows si le pare-feu le demande. **Ne pas exposer directement ce serveur sur Internet** : l'accès distant sécurisé sera traité dans une étape dédiée.
+
+### Vérification
+
+L'API doit répondre à `http://localhost:3000/api/health` avec `status: ok` et `database: sqlite`. La base SQLite est créée automatiquement au premier démarrage.
+
+## Installation locale (méthode manuelle)
+
 
 Prérequis : **Node.js 22+** (utilise `node:sqlite` nativement, aucune compilation native requise).
 
