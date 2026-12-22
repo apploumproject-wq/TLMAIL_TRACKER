@@ -7,6 +7,7 @@ const app = await createApp(new D1Adapter(env.DB), {
   databasePath: 'Cloudflare D1',
   serveFrontend: false,
   requireEnrollmentKey: true,
+  requireInitialSetupKey: true,
   enableDemoTools: false,
 });
 
