@@ -389,6 +389,10 @@ app.post('/api/agent/register', async (req, res) => {
   }
   const requiredKey = process.env.AGENT_ENROLLMENT_KEY?.trim();
   let hasValidEnrollmentKey = false;
+  if (options.requireEnrollmentKey && !requiredKey) {
+    res.status(503).json({ error: 'Enrôlement désactivé : la clé serveur AGENT_ENROLLMENT_KEY doit être configurée.' });
+    return;
+  }
   if (requiredKey) {
     const provided =
       typeof req.headers['x-enrollment-key'] === 'string'
@@ -760,15 +764,17 @@ app.get('/api/settings', requireUser, async (_req, res) => {
   res.json({ settings });
 });
 
-app.post('/api/demo/seed', requireUser, async (_req, res) => {
-  const result = await seedDemoData(db);
-  res.json({ ok: true, ...result });
-});
-
-app.delete('/api/demo/clear', requireUser, async (_req, res) => {
-  const result = await clearDemoData(db);
-  res.json({ ok: true, ...result });
-});
+if (options.enableDemoTools !== false) {
+  app.post('/api/demo/seed', requireUser, async (_req, res) => {
+    const result = await seedDemoData(db);
+    res.json({ ok: true, ...result });
+  });
+  
+  app.delete('/api/demo/clear', requireUser, async (_req, res) => {
+    const result = await clearDemoData(db);
+    res.json({ ok: true, ...result });
+  });
+}
 
 // Gestion d'erreurs API JSON (inclut JSON malformé -> 400)
 app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
