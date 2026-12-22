@@ -1,0 +1,336 @@
+"""Tests unitaires de TLMT Windows Agent couvrant les 10 scénarios obligatoires et la sécurité."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tests.fake_outlook import FakeMessage, FakeOutlookBackend, FakeStore
+from tlmt_agent.api_client import ApiError, _assert_no_forbidden_keys
+from tlmt_agent.config import AgentConfig, normalize_server_url
+from tlmt_agent.local_db import LocalDatabase
+from tlmt_agent.logging_setup import redact_secrets
+from tlmt_agent.models import ServerConfig, ServerMailboxConfig
+from tlmt_agent.security import SecretStorageError, protect_secret
+from tlmt_agent.sync_engine import SyncEngine
+
+
+class MockApiClient:
+    """Faux client API en mémoire permettant de simuler des coupures réseau et ACK."""
+
+    def __init__(self, server_config: ServerConfig) -> None:
+        self.server_config = server_config
+        self.online = True
+        self.token = "tlm_ag_mock_token_12345"
+        self.registered = 0
+        self.discoveries: list[list[dict]] = []
+        self.sync_batches: list[dict] = []
+        self.seen_keys: set[str] = set()
+
+    def check_health(self) -> dict:
+        if not self.online:
+            raise ApiError("Réseau indisponible", transient=True)
+        return {"status": "ok"}
+
+    def register(self, **kwargs) -> dict:
+        del kwargs
+        if not self.online:
+            raise ApiError("Réseau indisponible", transient=True)
+        self.registered += 1
+        return {"token": self.token, "installationId": "win-unit-01"}
+
+    def get_config(self, token: str) -> ServerConfig:
+        del token
+        if not self.online:
+            raise ApiError("Réseau indisponible", transient=True)
+        return self.server_config
+
+    def send_discovery(self, token: str, mailboxes_payload: list[dict]) -> dict:
+        del token
+        if not self.online:
+            raise ApiError("Réseau indisponible", transient=True)
+        _assert_no_forbidden_keys({"mailboxes": mailboxes_payload})
+        self.discoveries.append(mailboxes_payload)
+        return {"ok": True}
+
+    def send_sync(self, token: str, sync_payload: dict) -> tuple[int, dict]:
+        del token
+        if not self.online:
+            raise ApiError("Réseau indisponible", transient=True)
+        _assert_no_forbidden_keys(sync_payload)
+        key = sync_payload["idempotencyKey"]
+        if key in self.seen_keys:
+            return 200, {"ok": True, "duplicate": True}
+        self.seen_keys.add(key)
+        self.sync_batches.append(sync_payload)
+        return 200, {"ok": True, "duplicate": False}
+
+    def get_status(self, token: str) -> dict:
+        del token
+        if not self.online:
+            raise ApiError("Réseau indisponible", transient=True)
+        return {"ok": True, "agent": {"displayName": "PC-UNIT"}}
+
+
+def _avr_store(messages: list[FakeMessage] | None = None) -> FakeStore:
+    return FakeStore(
+        store_id="store-avr-main",
+        store_name="Boîte principale AVR",  # Intentionnellement différent du SMTP
+        smtp_address="avrplomberie@avrplomberie.fr",
+        store_type="primary_exchange",
+        folders=[
+            ("f-inbox", "Boîte de réception", None),
+            ("f-01", "Boîte de réception/01 - Demandes à saisir", "f-inbox"),
+            ("f-02", "Boîte de réception/02 - Documents à associer", "f-inbox"),
+            ("f-03", "Boîte de réception/03 - Demandes traitées", "f-inbox"),
+            ("f-04", "Boîte de réception/04 - Documents associés", "f-inbox"),
+            ("f-04c", "Boîte de réception/04 - Documents associés/04c - Factures", "f-04"),
+            (
+                "f-04c-wait2",
+                "Boîte de réception/04 - Documents associés/04c - Factures/En attente 2ème passage",
+                "f-04c",
+            ),
+            ("f-junk", "Courrier indésirable", None),
+        ],
+        messages=messages or [],
+    )
+
+
+class TestTLMTAgentUnit(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self.tmp.name)
+        self.config = AgentConfig(
+            server_url="https://tracking.example.fr",
+            installation_id="win-unit-01",
+            display_name="PC-UNIT",
+            data_dir=str(self.data_dir),
+            retry_base_seconds=1,
+        )
+        self.db = LocalDatabase(self.config.db_path, allow_test_secret_fallback=True)
+
+    def tearDown(self) -> None:
+        self.db.close()
+        self.tmp.cleanup()
+
+    def _make_engine(self, outlook: FakeOutlookBackend, api: MockApiClient) -> SyncEngine:
+        return SyncEngine(
+            config=self.config,
+            db=self.db,
+            api=api,  # type: ignore[arg-type]
+            outlook=outlook,
+        )
+
+    def test_01_detect_single_mailbox(self) -> None:
+        outlook = FakeOutlookBackend([_avr_store()])
+        api = MockApiClient(ServerConfig(server_time="2026-12-22T14:00:00Z"))
+        engine = self._make_engine(outlook, api)
+
+        mbs = engine.detect_mailboxes()
+        self.assertEqual(len(mbs), 1)
+        self.assertEqual(mbs[0].smtp_address, "avrplomberie@avrplomberie.fr")
+        self.assertNotEqual(mbs[0].store_name, mbs[0].smtp_address)
+
+    def test_02_detect_multiple_mailboxes_and_exclude_archive(self) -> None:
+        stores = [
+            _avr_store(),
+            FakeStore(
+                store_id="store-contact",
+                store_name="Contact partagé",
+                smtp_address="contact@avrplomberie.fr",
+                store_type="shared_exchange",
+            ),
+            FakeStore(
+                store_id="store-compta",
+                store_name="Comptabilité",
+                smtp_address="comptabilite@avrplomberie.fr",
+                store_type="shared_exchange",
+            ),
+            FakeStore(
+                store_id="store-archive",
+                store_name="Archive en ligne - avrplomberie@avrplomberie.fr",
+                smtp_address="avrplomberie@avrplomberie.fr",
+                is_archive=True,
+            ),
+        ]
+        engine = self._make_engine(FakeOutlookBackend(stores), MockApiClient(ServerConfig("2026-12-22T14:00:00Z")))
+        mbs = engine.detect_mailboxes()
+        self.assertEqual(len(mbs), 3)
+        emails = {m.smtp_address for m in mbs}
+        self.assertEqual(
+            emails,
+            {
+                "avrplomberie@avrplomberie.fr",
+                "contact@avrplomberie.fr",
+                "comptabilite@avrplomberie.fr",
+            },
+        )
+        self.assertTrue(all(not m.is_archive for m in mbs))
+
+    def test_03_discover_nested_folders(self) -> None:
+        msgs = [
+            FakeMessage("<m1@test>", "SK1", "E1", "2026-12-22T10:00:00Z", "Boîte de réception"),
+            FakeMessage(
+                "<m2@test>",
+                "SK2",
+                "E2",
+                "2026-12-22T10:05:00Z",
+                "Boîte de réception/04 - Documents associés/04c - Factures/En attente 2ème passage",
+            ),
+        ]
+        engine = self._make_engine(FakeOutlookBackend([_avr_store(msgs)]), MockApiClient(ServerConfig("2026-12-22T14:00:00Z")))
+        found = engine.discover_folders()
+        folders = found["avrplomberie@avrplomberie.fr"]
+        self.assertEqual(len(folders), 8)
+        deep = next(f for f in folders if f.name == "En attente 2ème passage")
+        self.assertEqual(deep.parent_folder_id, "f-04c")
+        self.assertEqual(deep.current_message_count, 1)
+        junk = next(f for f in folders if f.name == "Courrier indésirable")
+        self.assertTrue(junk.is_technical_or_archive)
+
+    def test_04_to_07_baseline_known_new_and_move(self) -> None:
+        store = _avr_store(
+            [
+                FakeMessage("<m1@avr>", "SK1", "E1", "2026-12-22T09:00:00Z", "Boîte de réception"),
+                FakeMessage("<m2@avr>", "SK2", "E2", "2026-12-22T09:05:00Z", "Boîte de réception/01 - Demandes à saisir"),
+                FakeMessage("<spam@avr>", "SKS", "ES", "2026-12-22T09:06:00Z", "Courrier indésirable"),
+            ]
+        )
+        cfg = ServerConfig(
+            server_time="2026-12-22T14:00:00Z",
+            mailboxes=[
+                ServerMailboxConfig(
+                    email="avrplomberie@avrplomberie.fr",
+                    company_name="AVR PLOMBERIE",
+                    monitoring_enabled=True,
+                    monitored_folders=[
+                        "Boîte de réception",
+                        "Boîte de réception/01 - Demandes à saisir",
+                        "Boîte de réception/02 - Documents à associer",
+                        "Boîte de réception/03 - Demandes traitées",
+                    ],
+                    excluded_folders=["Courrier indésirable"],
+                )
+            ],
+        )
+        api = MockApiClient(cfg)
+        engine = self._make_engine(FakeOutlookBackend([store]), api)
+
+        # Cycle 1 : baseline initiale -> 2 présents dans les dossiers surveillés (spam ignoré), 0 nouveau
+        r1 = engine.run_sync_cycle()
+        self.assertEqual(r1["messagesExamined"], 2)
+        self.assertEqual(r1["newMessages"], 0)
+        self.assertEqual(r1["movedMessages"], 0)
+        self.assertEqual(len(api.sync_batches), 1)
+        self.assertEqual(len(api.sync_batches[0]["presentMessages"]), 2)
+
+        # Cycle 2 : aucun changement -> 0 nouveau, 0 déplacement (messages déjà connus)
+        r2 = engine.run_sync_cycle()
+        self.assertEqual(r2["messagesExamined"], 2)
+        self.assertEqual(r2["newMessages"], 0)
+        self.assertEqual(r2["movedMessages"], 0)
+
+        # Cycle 3 : 1 nouveau message + 1 déplacement (EntryID change après move Outlook, PR_SEARCH_KEY/Message-ID conservés)
+        store.messages[1].folder_path = "Boîte de réception/03 - Demandes traitées"
+        store.messages[1].entry_id = "E2-NEW-AFTER-MOVE"
+        store.messages.append(
+            FakeMessage("<m3@avr>", "SK3", "E3", "2026-12-22T10:00:00Z", "Boîte de réception")
+        )
+        r3 = engine.run_sync_cycle()
+        self.assertEqual(r3["messagesExamined"], 3)
+        self.assertEqual(r3["newMessages"], 1)
+        self.assertEqual(r3["movedMessages"], 1)
+        latest = api.sync_batches[-1]
+        self.assertEqual(latest["newMessages"][0]["internetMessageId"], "<m3@avr>")
+        self.assertEqual(latest["movedMessages"][0]["internetMessageId"], "<m2@avr>")
+        self.assertEqual(
+            latest["movedMessages"][0]["fromFolderPath"],
+            "Boîte de réception/01 - Demandes à saisir",
+        )
+        self.assertEqual(
+            latest["movedMessages"][0]["toFolderPath"],
+            "Boîte de réception/03 - Demandes traitées",
+        )
+
+    def test_08_to_10_offline_queue_recovery_and_no_duplicates(self) -> None:
+        store = _avr_store(
+            [FakeMessage("<m1@avr>", "SK1", "E1", "2026-12-22T09:00:00Z", "Boîte de réception")]
+        )
+        cfg = ServerConfig(
+            server_time="2026-12-22T14:00:00Z",
+            mailboxes=[
+                ServerMailboxConfig(
+                    email="avrplomberie@avrplomberie.fr",
+                    company_name="AVR PLOMBERIE",
+                    monitoring_enabled=True,
+                    monitored_folders=[
+                        "Boîte de réception",
+                        "Boîte de réception/01 - Demandes à saisir",
+                    ],
+                )
+            ],
+        )
+        api = MockApiClient(cfg)
+        engine = self._make_engine(FakeOutlookBackend([store]), api)
+
+        # Baseline en ligne
+        engine.run_sync_cycle()
+        self.assertEqual(self.db.count_pending_batches(), 0)
+
+        # Coupure réseau : nouveau message conservé en file SQLite locale
+        api.online = False
+        store.messages.append(
+            FakeMessage("<m-offline@avr>", "SKO", "EO", "2026-12-22T11:00:00Z", "Boîte de réception")
+        )
+        r_off = engine.run_sync_cycle()
+        self.assertTrue(r_off["offline"])
+        self.assertGreaterEqual(self.db.count_pending_batches(), 1)
+        self.assertEqual(r_off["newMessages"], 1)
+
+        # Retour connexion : file vidée automatiquement après ACK, puis aucun doublon sur sync suivante
+        api.online = True
+        r_back = engine.run_sync_cycle()
+        self.assertFalse(r_back["offline"])
+        self.assertEqual(self.db.count_pending_batches(), 0)
+        new_sent = sum(len(b["newMessages"]) for b in api.sync_batches)
+        self.assertEqual(new_sent, 1)
+
+        r_repeat = engine.run_sync_cycle()
+        self.assertEqual(r_repeat["newMessages"], 0)
+        self.assertEqual(r_repeat["movedMessages"], 0)
+        self.assertEqual(sum(len(b["newMessages"]) for b in api.sync_batches), 1)
+
+    def test_security_guards(self) -> None:
+        # 1. HTTPS obligatoire hors localhost
+        with self.assertRaises(ValueError):
+            normalize_server_url("http://tracking.client.fr")
+        self.assertEqual(
+            normalize_server_url("http://127.0.0.1:3099", allow_insecure_localhost=True),
+            "http://127.0.0.1:3099",
+        )
+
+        # 2. Aucun champ corps/PJ autorisé dans les payloads
+        with self.assertRaises(ValueError):
+            _assert_no_forbidden_keys({"newMessages": [{"folderPath": "Inbox", "body": "SECRET"}]})
+        with self.assertRaises(ValueError):
+            _assert_no_forbidden_keys({"newMessages": [{"attachments": [{"name": "a.pdf"}]}]})
+
+        # 3. Masquage automatique des secrets dans les journaux
+        masked = redact_secrets("Authorization: Bearer tlm_ag_secret999 x-enrollment-key: topsecret")
+        self.assertNotIn("tlm_ag_secret999", masked)
+        self.assertNotIn("topsecret", masked)
+
+        # 4. Refus du stockage en clair hors Windows sans flag explicite de test
+        if sys.platform != "win32":
+            with self.assertRaises(SecretStorageError):
+                protect_secret("tlm_ag_demo", allow_test_fallback=False)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

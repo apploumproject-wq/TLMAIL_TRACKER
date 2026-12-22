@@ -1,0 +1,11 @@
+{
+  "server_url": "https://tracking.example.fr",
+  "display_name": "PC-ACCUEIL-01",
+  "sync_interval_minutes": 30,
+  "batch_size": 200,
+  "request_timeout_seconds": 30,
+  "process_online_archives": false,
+  "allow_insecure_localhost": false,
+  "verify_tls": true,
+  "max_items_per_sync_batch": 1000
+}

@@ -235,14 +235,32 @@ export function DashboardView({
             </select>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void loadDashboard()}
-            className="h-9 px-3.5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Actualiser</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadDashboard()}
+              className="flex-1 h-9 px-3 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Actualiser</span>
+            </button>
+            {(companyId || mailboxId || folderId || eventType || periodDays !== 7) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCompanyId('');
+                  setMailboxId('');
+                  setFolderId('');
+                  setEventType('');
+                  setPeriodDays(7);
+                }}
+                title="Réinitialiser les filtres"
+                className="h-9 px-2.5 text-xs font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                Effacer
+              </button>
+            )}
+          </div>
         </div>
       </section>
 
@@ -341,8 +359,8 @@ export function DashboardView({
       {/* Indicateurs clés (séparation explicite : état actuel vs période historique) */}
       {data && !isEmpty && (
         <>
-          <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
-            <div className="p-5">
+          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+            <div className="p-4">
               <p className="text-xs font-medium text-slate-500">Entreprises actives</p>
               <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900">
                 {formatNumber(data.kpis.activeCompanies)}
@@ -352,8 +370,8 @@ export function DashboardView({
               </p>
             </div>
 
-            <div className="p-5">
-              <p className="text-xs font-medium text-slate-500">Boîtes surveillées</p>
+            <div className="p-4">
+              <p className="text-xs font-medium text-slate-500">Boîtes suivies</p>
               <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900">
                 {formatNumber(data.kpis.monitoredMailboxes)}
               </p>
@@ -362,28 +380,38 @@ export function DashboardView({
               </p>
             </div>
 
-            <div className="p-5">
-              <p className="text-xs font-medium text-slate-500">Messages actuels (dossiers surveillés)</p>
+            <div className="p-4">
+              <p className="text-xs font-medium text-slate-500">Messages présents</p>
               <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900">
                 {formatNumber(data.kpis.totalMessagesCurrent)}
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                Instantané hors archives/techniques
+                Instantané · {formatNumber(data.kpis.totalTrackedMessages)} suivis
               </p>
             </div>
 
-            <div className="p-5">
-              <p className="text-xs font-medium text-slate-500">Événements sur {periodDays} j</p>
-              <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900">
+            <div className="p-4">
+              <p className="text-xs font-medium text-slate-500">Nouveaux reçus ({periodDays} j)</p>
+              <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-blue-700">
                 {formatNumber(data.kpis.newMessagesInPeriod)}
               </p>
-              <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                nouveaux · {formatNumber(data.kpis.movedMessagesInPeriod)} déplacés
+              <p className="mt-1 text-xs text-slate-500">
+                Événements d’arrivée
               </p>
             </div>
 
-            <div className="p-5">
-              <p className="text-xs font-medium text-slate-500">Agents & synchronisation</p>
+            <div className="p-4">
+              <p className="text-xs font-medium text-slate-500">Mouvements ({periodDays} j)</p>
+              <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-indigo-700">
+                {formatNumber(data.kpis.movedMessagesInPeriod)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                {formatNumber(data.kpis.totalEventsInPeriod)} événements au total
+              </p>
+            </div>
+
+            <div className="p-4">
+              <p className="text-xs font-medium text-slate-500">Agents Windows</p>
               <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900">
                 {formatNumber(data.kpis.connectedAgents)}
                 <span className="text-sm font-normal text-slate-400">
@@ -391,7 +419,7 @@ export function DashboardView({
                 </span>
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                Dernière sync : {formatRelativeTime(data.kpis.lastSyncAt)}
+                Sync : {formatRelativeTime(data.kpis.lastSyncAt)}
               </p>
             </div>
           </section>
@@ -537,7 +565,7 @@ export function DashboardView({
 
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-slate-900">Principaux dossiers surveillés</h2>
+                <h2 className="text-sm font-semibold text-slate-900">Volume par dossier surveillé</h2>
                 <button
                   type="button"
                   onClick={() => onNavigate('folders')}
@@ -546,7 +574,43 @@ export function DashboardView({
                   Configurer
                 </button>
               </div>
-              <div className="overflow-x-auto">
+              {data.messagesByFolder.length > 0 && (
+                <div className="px-5 pt-4 h-48 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={data.messagesByFolder.slice(0, 6)}
+                      layout="vertical"
+                      margin={{ top: 0, right: 16, left: 8, bottom: 0 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
+                      <XAxis
+                        type="number"
+                        allowDecimals={false}
+                        tick={{ fontSize: 11, fill: '#64748b' }}
+                        axisLine={{ stroke: '#e2e8f0' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="name"
+                        width={140}
+                        tick={{ fontSize: 11, fill: '#334155' }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          fontSize: 12,
+                          borderRadius: 8,
+                          border: '1px solid #e2e8f0',
+                        }}
+                      />
+                      <Bar dataKey="count" name="Messages présents" fill="#334155" radius={[0, 4, 4, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+              <div className="overflow-x-auto border-t border-slate-100 mt-2">
                 <table className="w-full text-sm">
                   <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
                     <tr>

@@ -93,6 +93,52 @@ async function requireUser(req: AuthedRequest, res: Response, next: NextFunction
   }
 }
 
+// Limiteur de débit simple en mémoire (protège login / setup / register)
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+function checkRateLimit(bucketKey: string, maxRequests: number, windowMs: number): boolean {
+  const now = Date.now();
+  const current = rateBuckets.get(bucketKey);
+  if (!current || current.resetAt <= now) {
+    rateBuckets.set(bucketKey, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (current.count >= maxRequests) {
+    return false;
+  }
+  current.count += 1;
+  return true;
+}
+
+const FORBIDDEN_CONTENT_KEYS = new Set([
+  'body',
+  'htmlbody',
+  'textbody',
+  'bodypreview',
+  'attachments',
+  'attachmentdata',
+  'rawmime',
+  'eml',
+]);
+
+function containsForbiddenContentField(value: unknown, depth = 0): string | null {
+  if (depth > 5 || !value || typeof value !== 'object') return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = containsForbiddenContentField(item, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (FORBIDDEN_CONTENT_KEYS.has(key.toLowerCase())) {
+      return key;
+    }
+    const nested = containsForbiddenContentField(val, depth + 1);
+    if (nested) return nested;
+  }
+  return null;
+}
+
 async function requireAgent(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
   try {
     const token = extractBearerToken(req);
@@ -267,9 +313,9 @@ app.get('/api/auth/status', async (req, res) => {
 });
 
 app.post('/api/auth/setup', async (req, res) => {
-  const userCount = await repo.countUsers();
-  if (userCount > 0) {
-    res.status(409).json({ error: 'Le compte administrateur initial est déjà configuré.' });
+  const clientIp = req.ip || 'unknown';
+  if (!checkRateLimit(`setup:${clientIp}`, 10, 60_000)) {
+    res.status(429).json({ error: 'Trop de tentatives. Réessayez dans une minute.' });
     return;
   }
   const parsed = setupSchema.safeParse(req.body);
@@ -278,17 +324,28 @@ app.post('/api/auth/setup', async (req, res) => {
     return;
   }
   const passwordHash = await hashPassword(parsed.data.password);
-  const user = await repo.createUser({
+  const created = await repo.setupInitialAdmin({
     email: parsed.data.email,
     displayName: parsed.data.displayName,
     passwordHash,
-    role: 'admin',
   });
-  const session = await repo.createSession(user.id);
-  res.status(201).json({ token: session.token, expiresAt: session.expiresAt, user });
+  if (!created) {
+    res.status(409).json({ error: 'Le compte administrateur initial est déjà configuré.' });
+    return;
+  }
+  res.status(201).json({
+    token: created.session.token,
+    expiresAt: created.session.expiresAt,
+    user: created.user,
+  });
 });
 
 app.post('/api/auth/login', async (req, res) => {
+  const clientIp = req.ip || 'unknown';
+  if (!checkRateLimit(`login:${clientIp}`, 20, 60_000)) {
+    res.status(429).json({ error: 'Trop de tentatives de connexion. Réessayez dans une minute.' });
+    return;
+  }
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Identifiants invalides.' });
@@ -334,7 +391,13 @@ app.get('/api/auth/me', requireUser, (req: AuthedRequest, res) => {
 // API REST dédiée à l'Agent Windows
 // -----------------------------------------------------------------------------
 app.post('/api/agent/register', async (req, res) => {
+  const clientIp = req.ip || 'unknown';
+  if (!checkRateLimit(`register:${clientIp}`, 20, 60_000)) {
+    res.status(429).json({ error: 'Trop de requêtes d’enregistrement. Réessayez plus tard.' });
+    return;
+  }
   const requiredKey = process.env.AGENT_ENROLLMENT_KEY?.trim();
+  let hasValidEnrollmentKey = false;
   if (requiredKey) {
     const provided =
       typeof req.headers['x-enrollment-key'] === 'string'
@@ -344,19 +407,32 @@ app.post('/api/agent/register', async (req, res) => {
       res.status(401).json({ error: 'Clé d’enrôlement agent invalide ou manquante.' });
       return;
     }
+    hasValidEnrollmentKey = true;
   }
   const parsed = agentRegisterSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Requête d’enregistrement invalide.' });
     return;
   }
-  const result = await repo.registerAgent(parsed.data);
-  res.status(201).json({
-    installationId: result.agent.installationId,
-    token: result.token,
-    agent: result.agent,
-    notice: 'Conservez ce jeton de manière sécurisée sur le poste Windows : il ne sera plus affiché.',
-  });
+  try {
+    const result = await repo.registerAgent(parsed.data, {
+      allowOverwrite: hasValidEnrollmentKey,
+    });
+    res.status(201).json({
+      installationId: result.agent.installationId,
+      token: result.token,
+      agent: result.agent,
+      notice: 'Conservez ce jeton de manière sécurisée sur le poste Windows : il ne sera plus affiché.',
+    });
+  } catch (err) {
+    const statusCode =
+      err && typeof err === 'object' && 'statusCode' in err && typeof err.statusCode === 'number'
+        ? err.statusCode
+        : 400;
+    res.status(statusCode).json({
+      error: err instanceof Error ? err.message : 'Impossible d’enregistrer l’agent.',
+    });
+  }
 });
 
 app.get('/api/agent/config', requireAgent, async (req: AuthedRequest, res) => {
@@ -366,6 +442,13 @@ app.get('/api/agent/config', requireAgent, async (req: AuthedRequest, res) => {
 });
 
 app.post('/api/agent/discovery', requireAgent, async (req: AuthedRequest, res) => {
+  const forbidden = containsForbiddenContentField(req.body);
+  if (forbidden) {
+    res.status(400).json({
+      error: `Champ interdit détecté (« ${forbidden} »). TLMail Tracking refuse les corps de messages et pièces jointes.`,
+    });
+    return;
+  }
   const parsed = agentDiscoverySchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Inventaire de dossiers invalide.' });
@@ -380,6 +463,13 @@ app.post('/api/agent/discovery', requireAgent, async (req: AuthedRequest, res) =
 });
 
 app.post('/api/agent/sync', requireAgent, async (req: AuthedRequest, res) => {
+  const forbidden = containsForbiddenContentField(req.body);
+  if (forbidden) {
+    res.status(400).json({
+      error: `Champ interdit détecté (« ${forbidden} »). TLMail Tracking refuse les corps de messages et pièces jointes.`,
+    });
+    return;
+  }
   const parsed = agentSyncSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Payload de synchronisation invalide.' });
@@ -643,7 +733,7 @@ app.post('/api/agents', requireUser, async (req, res) => {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données agent invalides.' });
     return;
   }
-  const result = await repo.registerAgent(parsed.data);
+  const result = await repo.registerAgent(parsed.data, { allowOverwrite: true });
   res.status(201).json({
     agent: result.agent,
     token: result.token,
@@ -689,8 +779,16 @@ app.delete('/api/demo/clear', requireUser, async (_req, res) => {
   res.json({ ok: true, ...result });
 });
 
-// Gestion d'erreurs API JSON
+// Gestion d'erreurs API JSON (inclut JSON malformé -> 400)
 app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (
+    err instanceof SyntaxError &&
+    'status' in err &&
+    (err as { status?: number }).status === 400
+  ) {
+    res.status(400).json({ error: 'Corps JSON invalide ou malformé.' });
+    return;
+  }
   const message = err instanceof Error ? err.message : 'Erreur interne du serveur.';
   console.error('[TLMail API]', message);
   res.status(500).json({ error: 'Erreur interne du serveur.' });

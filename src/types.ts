@@ -182,8 +182,10 @@ export interface DashboardData {
     totalMailboxes: number;
     monitoredFolders: number;
     totalMessagesCurrent: number;
+    totalTrackedMessages: number;
     newMessagesInPeriod: number;
     movedMessagesInPeriod: number;
+    totalEventsInPeriod: number;
     lastSyncAt: string | null;
     connectedAgents: number;
     idleAgents: number;

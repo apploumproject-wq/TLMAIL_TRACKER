@@ -163,6 +163,27 @@ export class TrackingRepository {
     };
   }
 
+  async setupInitialAdmin(input: {
+    email: string;
+    displayName: string;
+    passwordHash: string;
+  }): Promise<{ user: UserSummary; session: { token: string; expiresAt: string } } | null> {
+    return this.db.transaction(async () => {
+      const row = await this.db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM users');
+      if (Number(row?.cnt ?? 0) > 0) {
+        return null;
+      }
+      const user = await this.createUser({
+        email: input.email,
+        displayName: input.displayName,
+        passwordHash: input.passwordHash,
+        role: 'admin',
+      });
+      const session = await this.createSession(user.id);
+      return { user, session };
+    });
+  }
+
   async createUser(input: {
     email: string;
     displayName: string;
@@ -489,10 +510,14 @@ export class TrackingRepository {
     if (!existing) return null;
 
     if (input.companyId && input.companyId !== existing.company_id) {
-      const targetCompany = await this.db.get<{ id: string }>('SELECT id FROM companies WHERE id = ?', [
-        input.companyId,
-      ]);
+      const targetCompany = await this.db.get<{ id: string; data_origin: DataOrigin }>(
+        'SELECT id, data_origin FROM companies WHERE id = ?',
+        [input.companyId],
+      );
       if (!targetCompany) throw new Error('Entreprise cible introuvable');
+      if (targetCompany.data_origin !== existing.data_origin) {
+        throw new Error('Impossible d’associer une boîte mail à une entreprise d’une autre origine (réel / démo).');
+      }
     }
 
     const now = new Date().toISOString();
@@ -665,19 +690,30 @@ export class TrackingRepository {
     });
   }
 
-  async registerAgent(input: {
-    installationId?: string;
-    hostname: string;
-    displayName?: string;
-    windowsUser?: string | null;
-    outlookVersion?: string | null;
-    agentVersion?: string | null;
-  }): Promise<{ agent: AgentRecord; token: string }> {
+  async registerAgent(
+    input: {
+      installationId?: string;
+      hostname: string;
+      displayName?: string;
+      windowsUser?: string | null;
+      outlookVersion?: string | null;
+      agentVersion?: string | null;
+    },
+    options: { allowOverwrite?: boolean } = {},
+  ): Promise<{ agent: AgentRecord; token: string }> {
     const installationId = input.installationId?.trim() || generateId('inst');
-    const existing = await this.db.get<{ id: string }>(
-      'SELECT id FROM agents WHERE installation_id = ?',
+    const existing = await this.db.get<{ id: string; status: AgentStatus }>(
+      'SELECT id, status FROM agents WHERE installation_id = ?',
       [installationId],
     );
+    if (existing && !options.allowOverwrite) {
+      const err = new Error(
+        'Cet identifiant d’installation est déjà enregistré. Régénérez le jeton depuis l’interface administrateur ou fournissez la clé d’enrôlement.',
+      ) as Error & { statusCode?: number };
+      err.statusCode = 409;
+      throw err;
+    }
+
     const token = generateSecretToken('tlm_ag');
     const tokenHash = sha256Hex(token);
     const now = new Date().toISOString();
@@ -1081,19 +1117,22 @@ export class TrackingRepository {
             return { id: byEntry.id, currentFolderId: byEntry.current_folder_id, method: 'entry_id' };
           }
         }
-        // Rapprochement prudent par empreinte uniquement si correspondance unique et date identique
+        // Rapprochement prudent par empreinte uniquement si correspondance unique et date valide identique
         if (msg.fingerprint?.trim() && msg.receivedAt?.trim()) {
-          const candidates = await this.db.all<{ id: string; current_folder_id: string }>(
-            `SELECT id, current_folder_id FROM tracked_messages
-             WHERE mailbox_id = ? AND fingerprint = ? AND received_at = ?`,
-            [mailbox.id, msg.fingerprint.trim(), new Date(msg.receivedAt).toISOString()],
-          );
-          if (candidates.length === 1) {
-            return {
-              id: candidates[0].id,
-              currentFolderId: candidates[0].current_folder_id,
-              method: 'fingerprint',
-            };
+          const parsedReceived = Date.parse(msg.receivedAt);
+          if (!Number.isNaN(parsedReceived)) {
+            const candidates = await this.db.all<{ id: string; current_folder_id: string }>(
+              `SELECT id, current_folder_id FROM tracked_messages
+               WHERE mailbox_id = ? AND fingerprint = ? AND received_at = ?`,
+              [mailbox.id, msg.fingerprint.trim(), new Date(parsedReceived).toISOString()],
+            );
+            if (candidates.length === 1) {
+              return {
+                id: candidates[0].id,
+                currentFolderId: candidates[0].current_folder_id,
+                method: 'fingerprint',
+              };
+            }
           }
         }
         return null;
@@ -1110,12 +1149,40 @@ export class TrackingRepository {
         entryId: string | null,
       ) => {
         if (fromFolderId && fromFolderId === toFolder.id) return false;
-        await this.db.run(
-          `UPDATE tracked_messages
-           SET current_folder_id = ?, last_moved_at = ?, last_seen_at = ?, entry_id = COALESCE(?, entry_id)
-           WHERE id = ?`,
-          [toFolder.id, movedAt, syncedAt, entryId, messageId],
+
+        // Protection anti-doublon stricte même en cas de renvoi avec une nouvelle clé d'idempotence
+        const duplicateStep = await this.db.get<{ id: string }>(
+          `SELECT id FROM message_movements
+           WHERE message_id = ? AND to_folder_id = ? AND moved_at = ? LIMIT 1`,
+          [messageId, toFolder.id, movedAt],
         );
+        if (duplicateStep) return false;
+
+        const currentRow = await this.db.get<{ current_folder_id: string }>(
+          'SELECT current_folder_id FROM tracked_messages WHERE id = ?',
+          [messageId],
+        );
+        const alreadyInTarget = currentRow?.current_folder_id === toFolder.id;
+
+        if (!alreadyInTarget) {
+          await this.db.run(
+            `UPDATE tracked_messages
+             SET current_folder_id = ?, last_moved_at = ?, last_seen_at = ?, entry_id = COALESCE(?, entry_id)
+             WHERE id = ?`,
+            [toFolder.id, movedAt, syncedAt, entryId, messageId],
+          );
+        } else {
+          // Si le message a été créé directement dans le dossier cible juste avant (cas d'un explicit_move initial),
+          // on autorise l'enregistrement du mouvement initial uniquement s'il n'a encore aucun mouvement enregistré.
+          const anyMove = await this.db.get<{ cnt: number }>(
+            'SELECT COUNT(*) AS cnt FROM message_movements WHERE message_id = ?',
+            [messageId],
+          );
+          if (Number(anyMove?.cnt ?? 0) > 0) {
+            return false;
+          }
+        }
+
         await this.db.run(
           `INSERT INTO message_movements (
             id, message_id, from_folder_id, from_folder_path, to_folder_id, to_folder_path,
@@ -1222,8 +1289,11 @@ export class TrackingRepository {
       }
 
       // 3. Nouveaux messages / messages présents (avec rapprochement conservateur pour éviter les doublons)
-      const incoming = [...(payload.newMessages ?? []), ...(payload.presentMessages ?? [])];
-      for (const msg of incoming) {
+      const incoming = [
+        ...(payload.newMessages ?? []).map((msg) => ({ msg, isPresentOnly: false })),
+        ...(payload.presentMessages ?? []).map((msg) => ({ msg, isPresentOnly: true })),
+      ];
+      for (const { msg, isPresentOnly } of incoming) {
         const targetFolder = await ensureFolder(msg.folderPath);
         if (!targetFolder) continue;
 
@@ -1278,13 +1348,18 @@ export class TrackingRepository {
         );
 
         if (targetFolder.isMonitored) {
+          const eventType: EventType = isPresentOnly ? 'message_detected' : 'new_message';
+          const summary = isPresentOnly
+            ? `Message déjà présent recensé dans « ${targetFolder.fullPath} » (${mailbox.email})`
+            : `Nouveau message détecté dans « ${targetFolder.fullPath} » (${mailbox.email})`;
           await this.db.run(
             `INSERT INTO events (
               id, event_type, company_id, mailbox_id, agent_id, message_id, internet_message_id,
               from_folder_path, to_folder_path, reconciliation_method, summary, occurred_at, data_origin
-            ) VALUES (?, 'new_message', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`,
             [
               generateId('evt'),
+              eventType,
               mailbox.company_id,
               mailbox.id,
               agent.id,
@@ -1292,12 +1367,14 @@ export class TrackingRepository {
               msg.internetMessageId?.trim() || null,
               targetFolder.fullPath,
               msg.internetMessageId ? 'internet_message_id' : msg.entryId ? 'entry_id' : null,
-              `Nouveau message détecté dans « ${targetFolder.fullPath} » (${mailbox.email})`,
+              summary,
               syncedAt,
               agent.dataOrigin,
             ],
           );
-          newMessagesCount += 1;
+          if (!isPresentOnly) {
+            newMessagesCount += 1;
+          }
         }
       }
 
@@ -1457,8 +1534,10 @@ export class TrackingRepository {
       params,
     );
 
-    const results: TrackedMessage[] = [];
-    for (const r of rows) {
+    const messageIds = rows.map((r) => r.id);
+    const movementsByMsg = new Map<string, MessageMovement[]>();
+    if (messageIds.length > 0) {
+      const placeholders = messageIds.map(() => '?').join(', ');
       const movRows = await this.db.all<{
         id: string;
         message_id: string;
@@ -1470,22 +1549,30 @@ export class TrackingRepository {
         reconciliation_method: ReconciliationMethod;
       }>(
         `SELECT id, message_id, from_folder_id, from_folder_path, to_folder_id, to_folder_path, moved_at, reconciliation_method
-         FROM message_movements WHERE message_id = ? ORDER BY moved_at ASC`,
-        [r.id],
+         FROM message_movements
+         WHERE message_id IN (${placeholders})
+         ORDER BY moved_at ASC`,
+        messageIds,
       );
+      for (const mv of movRows) {
+        const list = movementsByMsg.get(mv.message_id) ?? [];
+        list.push({
+          id: mv.id,
+          messageId: mv.message_id,
+          fromFolderId: mv.from_folder_id,
+          fromFolderPath: mv.from_folder_path,
+          toFolderId: mv.to_folder_id,
+          toFolderPath: mv.to_folder_path,
+          movedAt: mv.moved_at,
+          reconciliationMethod: mv.reconciliation_method,
+        });
+        movementsByMsg.set(mv.message_id, list);
+      }
+    }
 
-      const movements: MessageMovement[] = movRows.map((mv) => ({
-        id: mv.id,
-        messageId: mv.message_id,
-        fromFolderId: mv.from_folder_id,
-        fromFolderPath: mv.from_folder_path,
-        toFolderId: mv.to_folder_id,
-        toFolderPath: mv.to_folder_path,
-        movedAt: mv.moved_at,
-        reconciliationMethod: mv.reconciliation_method,
-      }));
-
-      results.push({
+    return rows.map((r) => {
+      const movements = movementsByMsg.get(r.id) ?? [];
+      return {
         id: r.id,
         mailboxId: r.mailbox_id,
         mailboxEmail: r.mailbox_email,
@@ -1503,10 +1590,8 @@ export class TrackingRepository {
         moveCount: movements.length,
         dataOrigin: r.data_origin,
         movements,
-      });
-    }
-
-    return results;
+      };
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -1601,25 +1686,17 @@ export class TrackingRepository {
   }
 
   // ---------------------------------------------------------------------------
-  // Tableau de bord
+  // Tableau de bord (agrégations SQL exactes, sans troncature de limite)
   // ---------------------------------------------------------------------------
   async getDashboardData(filter: DashboardFilter): Promise<DashboardData> {
-    const periodDays = filter.periodDays && filter.periodDays > 0 ? filter.periodDays : 7;
+    const periodDays = filter.periodDays && filter.periodDays > 0 ? Math.min(Math.round(filter.periodDays), 365) : 7;
     const cutoff = new Date(Date.now() - periodDays * 86_400_000).toISOString();
 
-    const [companies, mailboxes, folders, agents, events, journeys] = await Promise.all([
+    const [companies, mailboxes, folders, agents, journeys] = await Promise.all([
       this.listCompanies(filter.origin, periodDays),
       this.listMailboxes(filter.origin, filter.companyId),
       this.listFolders(filter.origin, filter.mailboxId),
       this.listAgents(filter.origin),
-      this.listEvents({
-        origin: filter.origin,
-        companyId: filter.companyId,
-        mailboxId: filter.mailboxId,
-        eventType: filter.eventType,
-        periodDays,
-        limit: 500,
-      }),
       this.listMessagesWithJourneys(filter.origin, {
         companyId: filter.companyId,
         mailboxId: filter.mailboxId,
@@ -1636,21 +1713,108 @@ export class TrackingRepository {
       ? mailboxes.filter((m) => m.id === filter.mailboxId)
       : mailboxes;
 
-    const allowedMailboxIds = new Set(filteredMailboxes.map((m) => m.id));
+    const activeCompanyIds = new Set(
+      filteredCompanies.filter((c) => c.isActive || filter.companyId === c.id).map((c) => c.id),
+    );
+    const enabledMailboxIds = new Set(
+      filteredMailboxes
+        .filter((m) => m.monitoringEnabled && activeCompanyIds.has(m.companyId))
+        .map((m) => m.id),
+    );
+
+    const targetFolder = filter.folderId ? folders.find((f) => f.id === filter.folderId) ?? null : null;
+
     const monitoredFolders = folders.filter((f) => {
       if (!f.isMonitored) return false;
-      if (!allowedMailboxIds.has(f.mailboxId)) return false;
+      if (!enabledMailboxIds.has(f.mailboxId)) return false;
       if (filter.folderId && f.id !== filter.folderId) return false;
       return true;
     });
 
-    const filteredEvents = filter.folderId
-      ? events.filter((e) => {
-          const target = folders.find((f) => f.id === filter.folderId);
-          if (!target) return false;
-          return e.toFolderPath === target.fullPath || e.fromFolderPath === target.fullPath;
-        })
-      : events;
+    // Requête SQL agrégée exacte sur events (aucune troncature à 500 lignes)
+    const eventWhereParts: string[] = ['e.data_origin = ?', 'e.occurred_at >= ?'];
+    const eventParams: SqlParam[] = [filter.origin, cutoff];
+    if (filter.companyId) {
+      eventWhereParts.push('e.company_id = ?');
+      eventParams.push(filter.companyId);
+    }
+    if (filter.mailboxId) {
+      eventWhereParts.push('e.mailbox_id = ?');
+      eventParams.push(filter.mailboxId);
+    }
+    if (filter.eventType) {
+      eventWhereParts.push('e.event_type = ?');
+      eventParams.push(filter.eventType);
+    }
+    if (filter.folderId) {
+      if (targetFolder) {
+        eventWhereParts.push('e.mailbox_id = ? AND (e.to_folder_path = ? OR e.from_folder_path = ?)');
+        eventParams.push(targetFolder.mailboxId, targetFolder.fullPath, targetFolder.fullPath);
+      } else {
+        eventWhereParts.push('1 = 0');
+      }
+    }
+    const eventWhere = `WHERE ${eventWhereParts.join(' AND ')}`;
+
+    const [eventSummaryRows, timelineRows, recentEvents, trackedCountRow] = await Promise.all([
+      this.db.all<{ event_type: EventType; cnt: number }>(
+        `SELECT e.event_type, COUNT(*) AS cnt FROM events e ${eventWhere} GROUP BY e.event_type`,
+        eventParams,
+      ),
+      this.db.all<{ day: string; event_type: EventType; cnt: number }>(
+        `SELECT substr(e.occurred_at, 1, 10) AS day, e.event_type, COUNT(*) AS cnt
+         FROM events e ${eventWhere}
+         GROUP BY day, e.event_type`,
+        eventParams,
+      ),
+      this.listEvents({
+        origin: filter.origin,
+        companyId: filter.companyId,
+        mailboxId: filter.mailboxId,
+        folderPath: targetFolder?.fullPath,
+        eventType: filter.eventType,
+        periodDays,
+        limit: 12,
+      }),
+      (() => {
+        const msgParts = ['tm.data_origin = ?', 'f.is_monitored = 1', 'm.monitoring_enabled = 1'];
+        const msgParams: SqlParam[] = [filter.origin];
+        if (filter.companyId) {
+          msgParts.push('m.company_id = ?');
+          msgParams.push(filter.companyId);
+        }
+        if (filter.mailboxId) {
+          msgParts.push('tm.mailbox_id = ?');
+          msgParams.push(filter.mailboxId);
+        }
+        if (filter.folderId) {
+          msgParts.push('tm.current_folder_id = ?');
+          msgParams.push(filter.folderId);
+        }
+        return this.db.get<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt
+           FROM tracked_messages tm
+           JOIN folders f ON f.id = tm.current_folder_id
+           JOIN mailboxes m ON m.id = tm.mailbox_id
+           WHERE ${msgParts.join(' AND ')}`,
+          msgParams,
+        );
+      })(),
+    ]);
+
+    const filteredRecentEvents = targetFolder
+      ? recentEvents.filter((e) => e.mailboxId === targetFolder.mailboxId)
+      : recentEvents;
+
+    let newMessagesInPeriod = 0;
+    let movedMessagesInPeriod = 0;
+    let totalEventsInPeriod = 0;
+    for (const row of eventSummaryRows) {
+      const c = Number(row.cnt);
+      totalEventsInPeriod += c;
+      if (row.event_type === 'new_message') newMessagesInPeriod += c;
+      if (row.event_type === 'message_moved') movedMessagesInPeriod += c;
+    }
 
     const totalMessagesCurrent = monitoredFolders.reduce((acc, f) => acc + f.currentMessageCount, 0);
     const lastSyncAt = filteredMailboxes.reduce<string | null>((latest, mb) => {
@@ -1659,7 +1823,7 @@ export class TrackingRepository {
       return latest;
     }, null);
 
-    // Agrégation par entreprise (volumes actuels dans les dossiers surveillés)
+    // Agrégation par entreprise (volumes actuels dans les dossiers surveillés de boîtes actives)
     const companyCounts = new Map<string, { companyId: string; companyName: string; count: number; mailboxCount: number }>();
     for (const c of filteredCompanies) {
       companyCounts.set(c.id, {
@@ -1680,7 +1844,7 @@ export class TrackingRepository {
       mailboxMap.set(f.mailboxId, (mailboxMap.get(f.mailboxId) ?? 0) + f.currentMessageCount);
     }
 
-    // Courbe chronologique des événements (distinction stricte avec les volumes actuels)
+    // Courbe chronologique exacte des événements (distinction stricte avec les volumes actuels)
     const dayBuckets = new Map<string, { date: string; newMessages: number; movedMessages: number; syncs: number }>();
     const daysToBuild = Math.min(periodDays, 30);
     for (let i = daysToBuild - 1; i >= 0; i -= 1) {
@@ -1688,14 +1852,13 @@ export class TrackingRepository {
       const isoDay = d.toISOString().slice(0, 10);
       dayBuckets.set(isoDay, { date: isoDay, newMessages: 0, movedMessages: 0, syncs: 0 });
     }
-    for (const ev of filteredEvents) {
-      if (ev.occurredAt < cutoff) continue;
-      const day = ev.occurredAt.slice(0, 10);
-      const bucket = dayBuckets.get(day);
+    for (const row of timelineRows) {
+      const bucket = dayBuckets.get(row.day);
       if (!bucket) continue;
-      if (ev.eventType === 'new_message') bucket.newMessages += 1;
-      if (ev.eventType === 'message_moved') bucket.movedMessages += 1;
-      if (ev.eventType === 'sync_completed') bucket.syncs += 1;
+      const count = Number(row.cnt);
+      if (row.event_type === 'new_message') bucket.newMessages += count;
+      if (row.event_type === 'message_moved') bucket.movedMessages += count;
+      if (row.event_type === 'sync_completed') bucket.syncs += count;
     }
 
     const alerts: DashboardData['alerts'] = [];
@@ -1728,8 +1891,10 @@ export class TrackingRepository {
         totalMailboxes: filteredMailboxes.length,
         monitoredFolders: monitoredFolders.length,
         totalMessagesCurrent,
-        newMessagesInPeriod: filteredEvents.filter((e) => e.eventType === 'new_message').length,
-        movedMessagesInPeriod: filteredEvents.filter((e) => e.eventType === 'message_moved').length,
+        totalTrackedMessages: Number(trackedCountRow?.cnt ?? 0),
+        newMessagesInPeriod,
+        movedMessagesInPeriod,
+        totalEventsInPeriod,
         lastSyncAt,
         connectedAgents: agents.filter((a) => a.computedStatus === 'online').length,
         idleAgents: agents.filter((a) => a.computedStatus === 'idle').length,
@@ -1750,7 +1915,7 @@ export class TrackingRepository {
         .sort((a, b) => b.count - a.count),
       messagesByFolder: [...monitoredFolders]
         .sort((a, b) => b.currentMessageCount - a.currentMessageCount)
-        .slice(0, 10)
+        .slice(0, 12)
         .map((f) => ({
           folderId: f.id,
           name: f.name,
@@ -1760,34 +1925,53 @@ export class TrackingRepository {
           count: f.currentMessageCount,
         })),
       eventsTimeline: [...dayBuckets.values()],
-      recentEvents: filteredEvents.slice(0, 12),
+      recentEvents: filteredRecentEvents,
       recentJourneys: journeys,
       alerts,
     };
   }
 
   async getSystemSettings(): Promise<SystemSettings> {
-    const countFor = async (table: string, origin: DataOrigin) => {
-      const r = await this.db.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM ${table} WHERE data_origin = ?`, [
-        origin,
-      ]);
+    const countOrigin = async (
+      kind: 'companies' | 'mailboxes' | 'tracked_messages' | 'events' | 'agents',
+      origin: DataOrigin,
+    ): Promise<number> => {
+      let sql: string;
+      switch (kind) {
+        case 'companies':
+          sql = 'SELECT COUNT(*) AS cnt FROM companies WHERE data_origin = ?';
+          break;
+        case 'mailboxes':
+          sql = 'SELECT COUNT(*) AS cnt FROM mailboxes WHERE data_origin = ?';
+          break;
+        case 'tracked_messages':
+          sql = 'SELECT COUNT(*) AS cnt FROM tracked_messages WHERE data_origin = ?';
+          break;
+        case 'events':
+          sql = 'SELECT COUNT(*) AS cnt FROM events WHERE data_origin = ?';
+          break;
+        case 'agents':
+          sql = 'SELECT COUNT(*) AS cnt FROM agents WHERE data_origin = ?';
+          break;
+      }
+      const r = await this.db.get<{ cnt: number }>(sql, [origin]);
       return Number(r?.cnt ?? 0);
     };
 
     const [realCompanies, realMailboxes, realMessages, realEvents, realAgents] = await Promise.all([
-      countFor('companies', 'real'),
-      countFor('mailboxes', 'real'),
-      countFor('tracked_messages', 'real'),
-      countFor('events', 'real'),
-      countFor('agents', 'real'),
+      countOrigin('companies', 'real'),
+      countOrigin('mailboxes', 'real'),
+      countOrigin('tracked_messages', 'real'),
+      countOrigin('events', 'real'),
+      countOrigin('agents', 'real'),
     ]);
 
     const [demoCompanies, demoMailboxes, demoMessages, demoEvents, demoAgents] = await Promise.all([
-      countFor('companies', 'demo'),
-      countFor('mailboxes', 'demo'),
-      countFor('tracked_messages', 'demo'),
-      countFor('events', 'demo'),
-      countFor('agents', 'demo'),
+      countOrigin('companies', 'demo'),
+      countOrigin('mailboxes', 'demo'),
+      countOrigin('tracked_messages', 'demo'),
+      countOrigin('events', 'demo'),
+      countOrigin('agents', 'demo'),
     ]);
 
     return {
