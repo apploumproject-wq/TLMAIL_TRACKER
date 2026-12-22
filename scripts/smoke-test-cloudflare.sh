@@ -28,7 +28,7 @@ agent_json="$(api -X POST "$BASE_URL/api/agent/register" \
   -H 'Content-Type: application/json' \
   --data '{"installationId":"ci-tlmt-installation","hostname":"CI-WINDOWS","displayName":"CI TLMT Agent","agentVersion":"ci"}')"
 agent_token="$(printf '%s' "$agent_json" | jq -r '.token')"
-installation_id="$(printf '%s' "$agent_json" | jq -r '.agent.installationId')"
+installation_id="$(printf '%s' "$agent_json" | jq -r '.installationId')"
 test -n "$agent_token" && test "$agent_token" != "null"
 
 cat > /tmp/tlmail-discovery.json <<'JSON'
