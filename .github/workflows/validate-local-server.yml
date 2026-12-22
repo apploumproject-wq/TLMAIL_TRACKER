@@ -1,0 +1,73 @@
+name: Validate TLMail local server
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - cloudflare-migration
+    paths:
+      - "server.ts"
+      - "server/**"
+      - "src/**"
+      - "package.json"
+      - "tsconfig.json"
+      - "vite.config.ts"
+      - ".github/workflows/validate-local-server.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "bun"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript validation
+        run: bun run lint
+
+      - name: Build frontend
+        run: bun run build
+
+      - name: Start local API and check health
+        shell: pwsh
+        run: |
+          Copy-Item .env.example .env
+          $env:PORT = "3187"
+          $server = Start-Process -FilePath "bun" -ArgumentList "run", "dev" -PassThru -NoNewWindow
+          try {
+            $healthy = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 2
+              try {
+                $response = Invoke-RestMethod -Uri "http://127.0.0.1:3187/api/health" -TimeoutSec 3
+                if ($response.status -eq "ok" -and $response.database -eq "sqlite") {
+                  $healthy = $true
+                  break
+                }
+              } catch {}
+            }
+            if (-not $healthy) {
+              throw "L'API locale n'a pas repondu correctement sur /api/health."
+            }
+            Write-Host "API locale OK - base SQLite detectee."
+          }
+          finally {
+            if ($server -and -not $server.HasExited) {
+              Stop-Process -Id $server.Id -Force
+            }
+          }
