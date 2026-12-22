@@ -41,6 +41,9 @@ jobs:
       - name: Bundle Worker without deploying
         run: bunx wrangler@latest deploy --dry-run --outdir .wrangler/deploy
 
+      - name: Run agent and D1 integration smoke test
+        run: bash scripts/smoke-test-cloudflare.sh
+
       - name: Apply D1 migrations to a local test database
         run: bunx wrangler@latest d1 migrations apply tlmail-tracking --local --force
 
