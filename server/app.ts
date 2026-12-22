@@ -1,7 +1,5 @@
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import fs from 'node:fs';
-import path from 'node:path';
 import { z } from 'zod';
 import type { DatabaseAdapter } from './db/adapter.ts';
 import { TrackingRepository } from './db/repository.ts';
@@ -790,25 +788,6 @@ app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction
 // -----------------------------------------------------------------------------
 // Montage Vite (dev) ou fichiers statiques compilés (production)
 // -----------------------------------------------------------------------------
-const isProduction = process.env.NODE_ENV === 'production';
-
-if (options.serveFrontend !== false && !isProduction) {
-  const { createServer: createViteServer } = await import('vite');
-  const vite = await createViteServer({
-    server: { middlewareMode: true },
-    appType: 'spa',
-  });
-  app.use(vite.middlewares);
-} else if (options.serveFrontend !== false) {
-  const distPath = path.resolve(process.cwd(), 'dist');
-  if (fs.existsSync(distPath)) {
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
-  }
-}
-
 return app;
 }
 
