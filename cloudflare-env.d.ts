@@ -1,7 +1,5 @@
-import type { D1DatabaseLike } from './server/db/d1-adapter.ts';
-
 declare module 'cloudflare:workers' {
-  export const env: { DB: D1DatabaseLike };
+  export const env: { DB: import('./server/db/d1-adapter.ts').D1DatabaseLike };
 }
 
 declare module 'cloudflare:node' {
