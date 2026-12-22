@@ -17,5 +17,6 @@ export interface DatabaseAdapter {
   run(sql: string, params?: readonly SqlParam[]): Promise<RunResult>;
   exec(sql: string): Promise<void>;
   transaction<T>(fn: () => Promise<T>): Promise<T>;
+  batch?(statements: Array<{ sql: string; params?: readonly SqlParam[] }>): Promise<RunResult[]>;
   close(): Promise<void>;
 }
