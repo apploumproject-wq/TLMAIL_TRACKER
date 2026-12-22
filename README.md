@@ -119,3 +119,21 @@ Voir `.env.example` :
 - `AGENT_ENROLLMENT_KEY` : clé optionnelle exigée dans l'en-tête `x-enrollment-key` lors de `POST /api/agent/register`.
 - `AGENT_STALE_MINUTES` : délai avant qu'un agent ne soit signalé inactif (défaut `60`).
 - `DATA_STALE_MINUTES` : délai avant qu'une boîte ne soit signalée avec données anciennes (défaut `120`).
+
+
+## Déploiement Cloudflare (Workers + D1)
+
+La version Cloudflare utilise le même frontend React et les mêmes routes Express que la version locale, mais remplace SQLite par Cloudflare D1. Le Worker sert les routes API et Cloudflare Static Assets sert les fichiers du dossier `dist/`.
+
+### Préparation du compte Cloudflare dédié
+
+1. Connecter le dépôt GitHub au **compte Cloudflare dédié à TLMail Tracking**.
+2. Créer la base D1 `tlmail-tracking` (ou exécuter `npm run cf:db:create`).
+3. Copier le `database_id` retourné par Cloudflare dans `wrangler.toml`, à la place de la valeur temporaire `00000000-0000-0000-0000-000000000000`.
+4. Appliquer les migrations avec `npm run cf:db:migrate:remote`.
+5. Définir le secret Worker `AGENT_ENROLLMENT_KEY` dans les paramètres du Worker. L'enrôlement des agents reste désactivé tant que ce secret n'est pas présent.
+6. Déployer avec `npm run cf:deploy`.
+
+Commandes utiles : `npm run cf:db:create`, `npm run cf:db:migrate:local`, `npm run cf:db:migrate:remote`, `npm run cf:deploy`.
+
+**Important :** ne déployer aucune ressource dans l'ancien compte Cloudflare. Le Worker public ne doit pas être utilisé en production tant que la procédure de création du premier compte administrateur et sa protection ne sont pas validées. D1 n'offre pas de transaction interactive `BEGIN/COMMIT` ; les opérations multi-étapes doivent donc rester idempotentes ou être regroupées en `batch()` lorsqu'elles doivent être atomiques.
