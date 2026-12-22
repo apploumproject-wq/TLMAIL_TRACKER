@@ -304,6 +304,20 @@ app.get('/api/auth/status', async (req, res) => {
 });
 
 app.post('/api/auth/setup', async (req, res) => {
+  if (options.requireInitialSetupKey) {
+    const expectedKey = process.env.INITIAL_ADMIN_SETUP_KEY?.trim();
+    if (!expectedKey) {
+      res.status(503).json({ error: 'Initialisation désactivée : le secret INITIAL_ADMIN_SETUP_KEY doit être configuré.' });
+      return;
+    }
+    const providedKey = typeof req.headers['x-initial-setup-key'] === 'string'
+      ? req.headers['x-initial-setup-key'].trim()
+      : '';
+    if (!providedKey || !constantTimeEqualHex(sha256Hex(providedKey), sha256Hex(expectedKey))) {
+      res.status(401).json({ error: 'Clé d’initialisation incorrecte ou manquante.' });
+      return;
+    }
+  }
   const clientIp = req.ip || 'unknown';
   if (!checkRateLimit(`setup:${clientIp}`, 10, 60_000)) {
     res.status(429).json({ error: 'Trop de tentatives. Réessayez dans une minute.' });
