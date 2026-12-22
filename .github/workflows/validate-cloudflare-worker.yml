@@ -47,7 +47,7 @@ jobs:
       - name: Smoke test Worker with local D1
         shell: bash
         run: |
-          printf '%s\\n' 'INITIAL_ADMIN_SETUP_KEY=ci-initial-setup-key' 'AGENT_ENROLLMENT_KEY=ci-agent-enrollment-key' > .dev.vars
+          printf '%s\n' 'INITIAL_ADMIN_SETUP_KEY=ci-initial-setup-key' 'AGENT_ENROLLMENT_KEY=ci-agent-enrollment-key' > .dev.vars
           bunx wrangler@latest dev --local --port 8790 --ip 127.0.0.1 > .wrangler/worker.log 2>&1 &
           worker_pid=$!
           trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
