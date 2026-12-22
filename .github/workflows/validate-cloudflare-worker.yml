@@ -40,3 +40,22 @@ jobs:
 
       - name: Bundle Worker without deploying
         run: bunx wrangler@latest deploy --dry-run --outdir .wrangler/deploy
+
+      - name: Apply D1 migrations to a local test database
+        run: bunx wrangler@latest d1 migrations apply tlmail-tracking --local --yes
+
+      - name: Smoke test Worker with local D1
+        shell: bash
+        run: |
+          bunx wrangler@latest dev --local --port 8790 --ip 127.0.0.1 > .wrangler/worker.log 2>&1 &
+          worker_pid=$!
+          trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8790/api/health > /tmp/tlmail-health.json; then
+              break
+            fi
+            sleep 2
+          done
+          cat /tmp/tlmail-health.json
+          grep -q '"status":"ok"' /tmp/tlmail-health.json
+          grep -q '"database":"d1"' /tmp/tlmail-health.json
