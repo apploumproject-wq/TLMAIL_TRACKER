@@ -28,7 +28,50 @@ export async function createApp(db: DatabaseAdapter, options: { serveFrontend?: 
 const repo = new TrackingRepository(db, options.databasePath ?? (db.driver === 'd1' ? 'Cloudflare D1' : './data/tlmail-tracking.sqlite'));
 const app = express();
 app.set('trust proxy', true);
-app.use(express.json({ limit: '5mb' }));
+
+// Parse JSON without Express body-parser: its iconv-lite/stream dependency
+// is incompatible with the current Workers Node.js runtime bundle.
+app.use((req, res, next) => {
+  const contentType = req.headers['content-type'] ?? '';
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) || !contentType.toLowerCase().includes('application/json')) {
+    req.body = {};
+    next();
+    return;
+  }
+
+  const declaredLength = Number(req.headers['content-length'] ?? 0);
+  if (declaredLength > 5 * 1024 * 1024) {
+    res.status(413).json({ error: 'Corps JSON trop volumineux (limite 5 Mo).' });
+    req.resume();
+    return;
+  }
+
+  let rawBody = '';
+  let tooLarge = false;
+  req.setEncoding('utf8');
+  req.on('data', (chunk: string) => {
+    rawBody += chunk;
+    if (Buffer.byteLength(rawBody, 'utf8') > 5 * 1024 * 1024) tooLarge = true;
+  });
+  req.on('end', () => {
+    if (tooLarge) {
+      res.status(413).json({ error: 'Corps JSON trop volumineux (limite 5 Mo).' });
+      return;
+    }
+    if (!rawBody.trim()) {
+      req.body = {};
+      next();
+      return;
+    }
+    try {
+      req.body = JSON.parse(rawBody);
+      next();
+    } catch {
+      res.status(400).json({ error: 'Corps JSON invalide ou malformé.' });
+    }
+  });
+  req.on('error', next);
+});
 
 // En-têtes de sécurité de base (compatibles iframe AI Studio)
 app.use((_req, res, next) => {
