@@ -6,3 +6,6 @@ data/*.sqlite-wal
 data/*.sqlite-shm
 
 .wrangler
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
