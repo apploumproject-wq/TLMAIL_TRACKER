@@ -42,11 +42,12 @@ jobs:
         run: bunx wrangler@latest deploy --dry-run --outdir .wrangler/deploy
 
       - name: Apply D1 migrations to a local test database
-        run: bunx wrangler@latest d1 migrations apply tlmail-tracking --local --yes
+        run: bunx wrangler@latest d1 migrations apply tlmail-tracking --local --force
 
       - name: Smoke test Worker with local D1
         shell: bash
         run: |
+          printf 'INITIAL_ADMIN_SETUP_KEY=ci-initial-setup-key\\nAGENT_ENROLLMENT_KEY=ci-agent-enrollment-key\\n' > .dev.vars
           bunx wrangler@latest dev --local --port 8790 --ip 127.0.0.1 > .wrangler/worker.log 2>&1 &
           worker_pid=$!
           trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
@@ -59,3 +60,19 @@ jobs:
           cat /tmp/tlmail-health.json
           grep -q '"status":"ok"' /tmp/tlmail-health.json
           grep -q '"database":"d1"' /tmp/tlmail-health.json
+
+          setup_status=$(curl --silent --output /tmp/tlmail-setup.json --write-out '%{http_code}' \
+            -X POST http://127.0.0.1:8790/api/auth/setup \
+            -H 'Content-Type: application/json' \
+            -H 'X-Initial-Setup-Key: ci-initial-setup-key' \
+            --data '{"email":"ci@example.test","displayName":"CI Admin","password":"Test-password-2026!"}')
+          cat /tmp/tlmail-setup.json
+          test "$setup_status" = "201"
+          grep -q '"token"' /tmp/tlmail-setup.json
+
+          login_status=$(curl --silent --output /tmp/tlmail-login.json --write-out '%{http_code}' \
+            -X POST http://127.0.0.1:8790/api/auth/login \
+            -H 'Content-Type: application/json' \
+            --data '{"email":"ci@example.test","password":"Test-password-2026!"}')
+          cat /tmp/tlmail-login.json
+          test "$login_status" = "200"
