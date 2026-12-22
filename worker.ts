@@ -6,6 +6,8 @@ import { D1Adapter } from './server/db/d1-adapter.ts';
 const app = await createApp(new D1Adapter(env.DB), {
   databasePath: 'Cloudflare D1',
   serveFrontend: false,
+  requireEnrollmentKey: true,
+  enableDemoTools: false,
 });
 
 app.listen(8787);
