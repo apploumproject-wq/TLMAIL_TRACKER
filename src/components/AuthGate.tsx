@@ -13,6 +13,7 @@ export function AuthGate({ needsSetup, onAuthenticated }: AuthGateProps) {
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [setupKey, setSetupKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,6 +40,9 @@ export function AuthGate({ needsSetup, onAuthenticated }: AuthGateProps) {
         : { email, password };
       const res = await apiRequest<{ token: string; user: UserSummary }>(endpoint, {
         method: 'POST',
+        headers: needsSetup && setupKey.trim()
+          ? { 'X-Initial-Setup-Key': setupKey.trim() }
+          : undefined,
         body: JSON.stringify(payload),
       });
       setSessionToken(res.token);
@@ -144,6 +148,26 @@ export function AuthGate({ needsSetup, onAuthenticated }: AuthGateProps) {
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
               />
             </div>
+
+            {needsSetup && (
+              <div>
+                <label htmlFor="setupKey" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Clé d’initialisation Cloudflare
+                </label>
+                <input
+                  id="setupKey"
+                  type="password"
+                  autoComplete="off"
+                  value={setupKey}
+                  onChange={(e) => setSetupKey(e.target.value)}
+                  placeholder="Clé définie dans les secrets du Worker"
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
+                />
+                <p className="mt-1 text-xs text-slate-500">
+                  Obligatoire sur Cloudflare ; laissez vide pour une installation locale.
+                </p>
+              </div>
+            )}
 
             {needsSetup && (
               <div>
