@@ -622,14 +622,18 @@ export class TrackingRepository {
     if (folderIds.length === 0) return 0;
     const now = new Date().toISOString();
     let updated = 0;
+    const statements = folderIds.map((id) => ({
+      sql: 'UPDATE folders SET is_monitored = ?, updated_at = ? WHERE id = ?',
+      params: [isMonitored ? 1 : 0, now, id] as const,
+    }));
+    if (this.db.batch) {
+      const results = await this.db.batch(statements);
+      return results.reduce((sum, result) => sum + result.changes, 0);
+    }
     await this.db.transaction(async () => {
-      for (const id of folderIds) {
-        const res = await this.db.run(`UPDATE folders SET is_monitored = ?, updated_at = ? WHERE id = ?`, [
-          isMonitored ? 1 : 0,
-          now,
-          id,
-        ]);
-        updated += res.changes;
+      for (const statement of statements) {
+        const result = await this.db.run(statement.sql, statement.params);
+        updated += result.changes;
       }
     });
     return updated;
