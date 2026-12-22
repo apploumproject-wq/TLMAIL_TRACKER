@@ -168,11 +168,55 @@ export class TrackingRepository {
     displayName: string;
     passwordHash: string;
   }): Promise<{ user: UserSummary; session: { token: string; expiresAt: string } } | null> {
+    if (this.db.batch) {
+      // D1 has no interactive transaction API. A guarded INSERT ... SELECT
+      // followed by session creation in one D1 batch makes first-admin setup atomic.
+      const userId = generateId('usr');
+      const sessionId = generateId('ses');
+      const token = generateSecretToken('tlm_ses');
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const expiresAt = new Date(now.getTime() + 1000 * 60 * 60 * 24 * 7).toISOString();
+      const email = input.email.trim().toLowerCase();
+      const displayName = input.displayName.trim();
+      const results = await this.db.batch([
+        {
+          sql: `INSERT INTO users (id, email, display_name, password_hash, role, created_at, last_login_at)
+                SELECT ?, ?, ?, ?, 'admin', ?, NULL
+                WHERE NOT EXISTS (SELECT 1 FROM users)`,
+          params: [userId, email, displayName, input.passwordHash, nowIso],
+        },
+        {
+          sql: `INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
+                SELECT ?, ?, ?, ?, ?
+                WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)`,
+          params: [sessionId, userId, sha256Hex(token), expiresAt, nowIso, userId],
+        },
+        {
+          sql: 'UPDATE users SET last_login_at = ? WHERE id = ?',
+          params: [nowIso, userId],
+        },
+      ]);
+      if (results[0]?.changes !== 1) return null;
+      if (results[1]?.changes !== 1) {
+        throw new Error('La session administrateur initiale n’a pas pu être créée.');
+      }
+      return {
+        user: {
+          id: userId,
+          email,
+          displayName,
+          role: 'admin',
+          createdAt: nowIso,
+          lastLoginAt: nowIso,
+        },
+        session: { token, expiresAt },
+      };
+    }
+
     return this.db.transaction(async () => {
       const row = await this.db.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM users');
-      if (Number(row?.cnt ?? 0) > 0) {
-        return null;
-      }
+      if (Number(row?.cnt ?? 0) > 0) return null;
       const user = await this.createUser({
         email: input.email,
         displayName: input.displayName,
