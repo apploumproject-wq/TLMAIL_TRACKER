@@ -24,7 +24,7 @@ interface AuthedRequest extends Request {
   };
 }
 
-export async function createApp(db: DatabaseAdapter, options: { serveFrontend?: boolean; databasePath?: string } = {}): Promise<express.Express> {
+export async function createApp(db: DatabaseAdapter, options: { serveFrontend?: boolean; databasePath?: string; requireEnrollmentKey?: boolean; requireInitialSetupKey?: boolean; enableDemoTools?: boolean } = {}): Promise<express.Express> {
 const repo = new TrackingRepository(db, options.databasePath ?? (db.driver === 'd1' ? 'Cloudflare D1' : './data/tlmail-tracking.sqlite'));
 const app = express();
 app.set('trust proxy', true);
