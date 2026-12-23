@@ -412,10 +412,13 @@ class OutlookClassicReader:
         results: list[ObservedMessageMeta] = []
 
         try:
-            # Filtre léger : uniquement les objets message IPM.Note (courriers)
-            table = com_folder.GetTable("[MessageClass] LIKE 'IPM.Note%'")
+            # Outlook Classic peut refuser les filtres Jet passés à GetTable().
+            # On récupère la table sans filtre, puis on ne conserve en mémoire
+            # que les classes IPM.Note. Aucun corps ni aucune pièce jointe n'est lu.
+            table = com_folder.GetTable()
             cols = table.Columns
             cols.RemoveAll()
+            cols.Add("MessageClass")
             cols.Add("EntryID")
             cols.Add(PR_STORE_ENTRYID)
             cols.Add(PR_SEARCH_KEY)
@@ -427,11 +430,14 @@ class OutlookClassicReader:
                 if not rows:
                     break
                 for row in rows:
-                    entry_id = _to_hex(row[0]) if len(row) > 0 else None
-                    row_store_id = _to_hex(row[1]) if len(row) > 1 else mailbox.store_id
-                    search_key = _to_hex(row[2]) if len(row) > 2 else None
-                    inet_id = str(row[3]).strip() if len(row) > 3 and row[3] else None
-                    received_at = _format_iso_utc(row[4]) if len(row) > 4 else None
+                    message_class = str(row[0] or "").strip().lower() if len(row) > 0 else ""
+                    if not message_class.startswith("ipm.note"):
+                        continue
+                    entry_id = _to_hex(row[1]) if len(row) > 1 else None
+                    row_store_id = _to_hex(row[2]) if len(row) > 2 else mailbox.store_id
+                    search_key = _to_hex(row[3]) if len(row) > 3 else None
+                    inet_id = str(row[4]).strip() if len(row) > 4 and row[4] else None
+                    received_at = _format_iso_utc(row[5]) if len(row) > 5 else None
 
                     fp = compute_message_fingerprint(
                         email,
