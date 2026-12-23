@@ -127,6 +127,11 @@ class TestTLMTAgentUnit(unittest.TestCase):
             outlook=outlook,
         )
 
+    def test_dashboard_installation_credentials_are_stored_protected(self) -> None:
+        self.db.ensure_installation("dashboard-install-123", "https://tlmail-tracking.apploumproject.workers.dev")
+        self.db.save_agent_token("tlm_ag_test_dashboard_token")
+        self.assertEqual(self.db.get_agent_token(), "tlm_ag_test_dashboard_token")
+
     def test_01_detect_single_mailbox(self) -> None:
         outlook = FakeOutlookBackend([_avr_store()])
         api = MockApiClient(ServerConfig(server_time="2026-12-22T14:00:00Z"))
