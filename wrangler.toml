@@ -11,7 +11,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "tlmail-tracking"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "0e603658-093d-43ff-a7b4-53fdedaa58c2"
 migrations_dir = "./server/db/migrations"
 
 [limits]
