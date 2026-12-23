@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - cloudflare-migration
     paths:
       - "tlmt-agent/**"
       - ".github/workflows/build-tlmt-agent.yml"
