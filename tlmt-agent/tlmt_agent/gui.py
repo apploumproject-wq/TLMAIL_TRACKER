@@ -127,13 +127,24 @@ class AgentWorkerThread(threading.Thread):
                         new_name = str(payload.get("display_name", "")).strip()
                         new_interval = int(payload.get("sync_interval_minutes", 30))
                         new_key = str(payload.get("enrollment_key", "")).strip()
+                        new_installation_id = str(payload.get("installation_id", "")).strip()
+                        new_agent_token = str(payload.get("agent_token", "")).strip()
+                        previous_installation_id = config.installation_id
 
                         config.server_url = new_url
                         if new_name:
                             config.display_name = new_name
+                        if new_installation_id:
+                            config.installation_id = new_installation_id
                         config.sync_interval_minutes = new_interval
                         config.save(self.config_path)
 
+                        # Le jeton individuel du dashboard est protégé par DPAPI dans SQLite.
+                        # Si l'identifiant change sans nouveau jeton, l'ancien jeton ne doit pas être réutilisé.
+                        if config.installation_id != previous_installation_id and not new_agent_token:
+                            db.clear_agent_token()
+                        if new_agent_token:
+                            db.save_agent_token(new_agent_token)
                         if new_key:
                             db.save_enrollment_key(new_key)
 
@@ -267,7 +278,7 @@ def run_gui(config_path: Path, logger: logging.Logger) -> None:
     def open_settings() -> None:
         win = tk.Toplevel(root)
         win.title("Paramètres TLMail Tracking")
-        win.geometry("430x250")
+        win.geometry("460x360")
         win.transient(root)
         win.grab_set()
 
@@ -277,6 +288,8 @@ def run_gui(config_path: Path, logger: logging.Logger) -> None:
         url_var = tk.StringVar(value=config.server_url)
         name_var = tk.StringVar(value=config.display_name)
         interval_var = tk.StringVar(value=str(config.sync_interval_minutes))
+        installation_id_var = tk.StringVar(value=config.installation_id)
+        agent_token_var = tk.StringVar(value="")
         key_var = tk.StringVar(value="")
 
         ttk.Label(frm, text="URL HTTPS du site TLMail Tracking :").pack(anchor=tk.W)
@@ -288,7 +301,13 @@ def run_gui(config_path: Path, logger: logging.Logger) -> None:
         ttk.Label(frm, text="Intervalle de synchronisation (minutes) :").pack(anchor=tk.W)
         ttk.Entry(frm, textvariable=interval_var).pack(fill=tk.X, pady=(0, 8))
 
-        ttk.Label(frm, text="Clé d'enrôlement (optionnelle, chiffrée DPAPI) :").pack(anchor=tk.W)
+        ttk.Label(frm, text="Identifiant d'installation (créé dans le dashboard) :").pack(anchor=tk.W)
+        ttk.Entry(frm, textvariable=installation_id_var).pack(fill=tk.X, pady=(0, 8))
+
+        ttk.Label(frm, text="Jeton individuel de l'agent (créé dans le dashboard) :").pack(anchor=tk.W)
+        ttk.Entry(frm, textvariable=agent_token_var, show="*").pack(fill=tk.X, pady=(0, 8))
+
+        ttk.Label(frm, text="Clé d'enrôlement globale (optionnelle) :").pack(anchor=tk.W)
         ttk.Entry(frm, textvariable=key_var, show="*").pack(fill=tk.X, pady=(0, 12))
 
         def save() -> None:
@@ -304,6 +323,8 @@ def run_gui(config_path: Path, logger: logging.Logger) -> None:
                         "server_url": url_var.get().strip(),
                         "display_name": name_var.get().strip(),
                         "sync_interval_minutes": interval_val,
+                        "installation_id": installation_id_var.get().strip(),
+                        "agent_token": agent_token_var.get().strip(),
                         "enrollment_key": key_var.get().strip(),
                     },
                 )
