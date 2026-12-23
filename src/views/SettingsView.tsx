@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Database, Trash2 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { formatNumber } from '../lib/format';
-import type { DataOrigin, SystemSettings } from '../types';
+import type { DataOrigin, SystemSettings, UserSummary } from '../types';
 
 interface SettingsViewProps {
   origin: DataOrigin;
@@ -16,6 +16,11 @@ export function SettingsView({ origin, onOriginChange, onDataChanged }: Settings
   const [busyAction, setBusyAction] = useState<'seed' | 'clear' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [admins, setAdmins] = useState<UserSummary[]>([]);
+  const [adminName, setAdminName] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminBusy, setAdminBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -23,6 +28,8 @@ export function SettingsView({ origin, onOriginChange, onDataChanged }: Settings
     try {
       const res = await apiRequest<{ settings: SystemSettings }>('/api/settings');
       setSettings(res.settings);
+      const adminRes = await apiRequest<{ admins: UserSummary[] }>('/api/admins');
+      setAdmins(adminRes.admins);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de charger les paramètres.');
     } finally {
@@ -33,6 +40,46 @@ export function SettingsView({ origin, onOriginChange, onDataChanged }: Settings
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleAddAdmin = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setAdminBusy(true);
+    setNotice(null);
+    setError(null);
+    try {
+      await apiRequest('/api/admins', {
+        method: 'POST',
+        body: JSON.stringify({ displayName: adminName, email: adminEmail, password: adminPassword }),
+      });
+      setAdminName('');
+      setAdminEmail('');
+      setAdminPassword('');
+      setNotice('Le compte administrateur a été créé.');
+      const result = await apiRequest<{ admins: UserSummary[] }>('/api/admins');
+      setAdmins(result.admins);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de créer le compte administrateur.');
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
+  const handleRemoveAdmin = async (admin: UserSummary) => {
+    if (!window.confirm(`Supprimer le compte administrateur de ${admin.displayName} (${admin.email}) ?`)) return;
+    setAdminBusy(true);
+    setNotice(null);
+    setError(null);
+    try {
+      await apiRequest(`/api/admins/${encodeURIComponent(admin.id)}`, { method: 'DELETE' });
+      const result = await apiRequest<{ admins: UserSummary[] }>('/api/admins');
+      setAdmins(result.admins);
+      setNotice('Le compte administrateur a été supprimé.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de supprimer ce compte.');
+    } finally {
+      setAdminBusy(false);
+    }
+  };
 
   const handleSeedDemo = async () => {
     setBusyAction('seed');
@@ -156,6 +203,43 @@ export function SettingsView({ origin, onOriginChange, onDataChanged }: Settings
             </div>
           </div>
         )}
+      </section>
+
+      {/* Comptes administrateurs */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900">Comptes administrateurs</h3>
+          <p className="text-xs text-slate-500 mt-1">Ajoutez les personnes de votre équipe qui doivent pouvoir gérer TLMail Tracking. Tous les comptes ont les mêmes droits.</p>
+        </div>
+        <div className="space-y-2">
+          {admins.map((admin) => (
+            <div key={admin.id} className="flex flex-wrap items-center justify-between gap-3 border border-slate-200 rounded-lg px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-slate-900">{admin.displayName}</div>
+                <div className="text-xs text-slate-500">{admin.email}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleRemoveAdmin(admin)}
+                disabled={adminBusy || admins.length <= 1}
+                className="px-3 py-1.5 text-xs font-medium text-red-700 border border-red-200 rounded-md hover:bg-red-50 disabled:opacity-40"
+              >
+                Supprimer
+              </button>
+            </div>
+          ))}
+        </div>
+        <form onSubmit={(event) => void handleAddAdmin(event)} className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+          <input required minLength={2} value={adminName} onChange={(event) => setAdminName(event.target.value)} placeholder="Nom complet" className="px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+          <input required type="email" value={adminEmail} onChange={(event) => setAdminEmail(event.target.value)} placeholder="Adresse e-mail" className="px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+          <input required type="password" minLength={8} value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} placeholder="Mot de passe (8 caractères minimum)" className="px-3 py-2 text-sm border border-slate-300 rounded-lg md:col-span-2" />
+          <div className="md:col-span-2">
+            <button type="submit" disabled={adminBusy} className="px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg">
+              {adminBusy ? 'Traitement...' : 'Ajouter un administrateur'}
+            </button>
+          </div>
+        </form>
+        <p className="text-xs text-slate-500">Pour éviter de bloquer l'accès à l'application, le dernier compte administrateur ne peut pas être supprimé. Vous ne pouvez pas supprimer le compte actuellement connecté.</p>
       </section>
 
       {/* Configuration technique */}
