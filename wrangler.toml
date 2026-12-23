@@ -2,6 +2,7 @@ name = "tlmail-tracking"
 main = "worker.ts"
 compatibility_date = "2026-12-22"
 workers_dev = true
+account_id = "d8ed3010e82bf442df3f8a367a1c1e79"
 upload_source_maps = true
 
 [assets]
