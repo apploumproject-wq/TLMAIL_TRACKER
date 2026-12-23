@@ -139,6 +139,27 @@ export class TrackingRepository {
     return Number(row?.cnt ?? 0);
   }
 
+  async listAdminUsers(): Promise<UserSummary[]> {
+    const rows = await this.db.all<{
+      id: string; email: string; display_name: string; role: UserRole;
+      created_at: string; last_login_at: string | null;
+    }>(
+      "SELECT id, email, display_name, role, created_at, last_login_at FROM users WHERE role = 'admin' ORDER BY created_at ASC",
+    );
+    return rows.map((row) => ({
+      id: row.id, email: row.email, displayName: row.display_name, role: row.role,
+      createdAt: row.created_at, lastLoginAt: row.last_login_at,
+    }));
+  }
+
+  async deleteAdminUser(userId: string): Promise<boolean> {
+    const result = await this.db.run(
+      "DELETE FROM users WHERE id = ? AND role = 'admin' AND (SELECT COUNT(*) FROM users WHERE role = 'admin') > 1",
+      [userId],
+    );
+    return result.changes === 1;
+  }
+
   async findUserByEmail(email: string): Promise<(UserSummary & { passwordHash: string }) | null> {
     const row = await this.db.get<{
       id: string;
