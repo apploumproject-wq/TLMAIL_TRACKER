@@ -14,8 +14,10 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
     steps:
-      - name: Checkout
+      - name: Checkout deployment branch
         uses: actions/checkout@v4
+        with:
+          ref: cloudflare-migration
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
