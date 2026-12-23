@@ -5,6 +5,10 @@ BASE_URL="${BASE_URL:-http://127.0.0.1:8790}"
 ADMIN_TOKEN="$(jq -r '.token' /tmp/tlmail-login.json)"
 test -n "$ADMIN_TOKEN" && test "$ADMIN_TOKEN" != "null"
 
+api() {
+  curl --fail --silent --show-error --max-time 30 "$@"
+}
+
 # Verify that an administrator can create and remove another admin account.
 api "$BASE_URL/api/admins" -H "Authorization: Bearer $ADMIN_TOKEN" > /tmp/tlmail-admins-before.json
 test "$(jq '.admins | length' /tmp/tlmail-admins-before.json)" = "1"
@@ -19,10 +23,6 @@ test "$(jq '.admins | length' /tmp/tlmail-admins-two.json)" = "2"
 api -X DELETE "$BASE_URL/api/admins/$new_admin_id" -H "Authorization: Bearer $ADMIN_TOKEN" > /dev/null
 api "$BASE_URL/api/admins" -H "Authorization: Bearer $ADMIN_TOKEN" > /tmp/tlmail-admins-after.json
 test "$(jq '.admins | length' /tmp/tlmail-admins-after.json)" = "1"
-
-api() {
-  curl --fail --silent --show-error --max-time 30 "$@"
-}
 
 company_json="$(api -X POST "$BASE_URL/api/companies" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
