@@ -10,6 +10,7 @@ Application web professionnelle de suivi des flux de courriers électroniques **
 - **Suivi fiable des messages et déplacements** : conservation stricte des métadonnées techniques (`internet_message_id`, `entry_id`, empreinte), **sans lecture du corps ni téléchargement des pièces jointes**. Rapprochement conservateur : aucun déplacement n'est inventé si les identifiants ne le confirment pas.
 - **API REST pour agents Windows** : enregistrement, récupération de configuration, découverte de dossiers, synchronisation idempotente et contrôle de statut.
 - **Tableau de bord & Historique** : filtres croisés, graphiques lisibles, distinction stricte entre instantané actuel et événements historiques, export CSV compatible Excel (UTF-8 avec BOM).
+- **Comptes administrateurs** : création du premier compte au démarrage, puis ajout et suppression d'autres administrateurs depuis Paramètres (le dernier compte ne peut pas être supprimé).
 - **Séparation réel / démonstration** : toutes les tables métier portent `data_origin` (`real` ou `demo`). Aucune donnée simulée n'apparaît dans l'espace réel.
 
 ## Structure du projet
@@ -129,12 +130,11 @@ Après avoir créé D1 et remplacé son identifiant dans `wrangler.toml` :
 
 1. Créer un API Token dans le **nouveau compte Cloudflare** avec les droits Account **Workers Scripts: Edit**, **D1: Edit** et **Account Settings: Read**.
 2. Dans GitHub, ouvrir **Settings → Secrets and variables → Actions** et ajouter :
-   - `CLOUDFLARE_API_TOKEN`
-   - `CLOUDFLARE_ACCOUNT_ID`
+   - `CLOUDFLARE_API_TOKEN` (l'Account ID est déjà renseigné dans `wrangler.toml`)
 3. Dans Cloudflare, configurer aussi les secrets Worker `INITIAL_ADMIN_SETUP_KEY` et `AGENT_ENROLLMENT_KEY`.
 4. Dans GitHub, ouvrir **Actions → Deploy TLMail Tracking to Cloudflare → Run workflow**.
 
-Le workflow applique les migrations distantes, compile l'interface et déploie le Worker. Il est manuel : aucun déploiement Cloudflare automatique n'est lancé à chaque commit.
+Le workflow applique les migrations distantes, compile l'interface et déploie le Worker. Il est manuel : aucun déploiement Cloudflare automatique n'est lancé à chaque commit. Le compte Cloudflare dédié et l'identifiant D1 sont déjà configurés dans `wrangler.toml`.
 
 
 La version Cloudflare utilise le même frontend React et les mêmes routes Express que la version locale, mais remplace SQLite par Cloudflare D1. Le Worker sert les routes API et Cloudflare Static Assets sert les fichiers du dossier `dist/`.
@@ -143,8 +143,8 @@ La version Cloudflare utilise le même frontend React et les mêmes routes Expre
 
 1. Connecter le dépôt GitHub au **compte Cloudflare dédié à TLMail Tracking**.
 2. Créer la base D1 `tlmail-tracking` (ou exécuter `npm run cf:db:create`).
-3. Copier le `database_id` retourné par Cloudflare dans `wrangler.toml`, à la place de la valeur temporaire `00000000-0000-0000-0000-000000000000`.
-4. Appliquer les migrations avec `npm run cf:db:migrate:remote`.
+3. Copier le `database_id` retourné par Cloudflare dans `wrangler.toml`, (la configuration du dépôt contient déjà l'identifiant D1 du compte dédié).
+4. Appliquer les migrations avec `npm run cf:db:migrate:remote` (déjà exécuté automatiquement par le workflow de déploiement).
 5. Définir le secret Worker `AGENT_ENROLLMENT_KEY` dans les paramètres du Worker. L'enrôlement des agents reste désactivé tant que ce secret n'est pas présent.
 6. Déployer avec `npm run cf:deploy`.
 
