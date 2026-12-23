@@ -15,8 +15,5 @@ database_name = "tlmail-tracking"
 database_id = "0e603658-093d-43ff-a7b4-53fdedaa58c2"
 migrations_dir = "./server/db/migrations"
 
-[limits]
-cpu_ms = 10
-
 [alias]
 iconv-lite = "./server/shims/iconv-lite.js"
