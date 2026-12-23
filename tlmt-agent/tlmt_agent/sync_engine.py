@@ -19,7 +19,7 @@ from typing import Callable, Optional
 
 from . import __version__
 from .api_client import ApiError, TLMailApiClient
-from .config import AgentConfig
+from .config import AgentConfig, is_excluded_by_default
 from .local_db import LocalDatabase
 from .models import AgentSnapshot, DetectedFolder, DetectedMailbox, ServerConfig
 from .outlook_reader import OutlookBackend, OutlookUnavailableError
@@ -371,14 +371,26 @@ class SyncEngine:
                     if mb_cfg is None or not mb_cfg.monitoring_enabled:
                         continue
                     monitored_paths = {p.strip().lower() for p in mb_cfg.monitored_folders}
-                    monitored_folders = [f for f in folders if f.full_path.strip().lower() in monitored_paths]
+                    excluded_paths = {p.strip().lower() for p in mb_cfg.excluded_folders}
+                    monitored_folders = [
+                        f for f in folders
+                        if f.full_path.strip().lower() in monitored_paths
+                        and f.full_path.strip().lower() not in excluded_paths
+                        and not f.is_technical_or_archive
+                        and not is_excluded_by_default(f.full_path)
+                    ]
                 else:
                     # En mode hors-ligne, on réutilise strictement la dernière config serveur connue en SQLite
                     cached_cfg = self.db.get_cached_mailbox_config(email)
                     if cached_cfg is None or not cached_cfg[0]:
                         continue
                     monitored_paths = {p.strip().lower() for p in cached_cfg[1]}
-                    monitored_folders = [f for f in folders if f.full_path.strip().lower() in monitored_paths]
+                    monitored_folders = [
+                        f for f in folders
+                        if f.full_path.strip().lower() in monitored_paths
+                        and not f.is_technical_or_archive
+                        and not is_excluded_by_default(f.full_path)
+                    ]
 
                 if not monitored_folders:
                     continue
