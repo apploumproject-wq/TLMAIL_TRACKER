@@ -13,6 +13,7 @@ a = Analysis(
         "win32com.client",
         "pythoncom",
         "pywintypes",
+        "win32timezone",
         "tkinter",
         "tkinter.ttk",
         "tkinter.messagebox",
