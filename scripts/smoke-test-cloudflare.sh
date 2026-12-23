@@ -5,6 +5,21 @@ BASE_URL="${BASE_URL:-http://127.0.0.1:8790}"
 ADMIN_TOKEN="$(jq -r '.token' /tmp/tlmail-login.json)"
 test -n "$ADMIN_TOKEN" && test "$ADMIN_TOKEN" != "null"
 
+# Verify that an administrator can create and remove another admin account.
+api "$BASE_URL/api/admins" -H "Authorization: Bearer $ADMIN_TOKEN" > /tmp/tlmail-admins-before.json
+test "$(jq '.admins | length' /tmp/tlmail-admins-before.json)" = "1"
+new_admin_json="$(api -X POST "$BASE_URL/api/admins" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"displayName":"CI Secondary Admin","email":"ci-admin@example.test","password":"ci-admin-password-123"}')"
+new_admin_id="$(printf '%s' "$new_admin_json" | jq -r '.admin.id')"
+test -n "$new_admin_id" && test "$new_admin_id" != "null"
+api "$BASE_URL/api/admins" -H "Authorization: Bearer $ADMIN_TOKEN" > /tmp/tlmail-admins-two.json
+test "$(jq '.admins | length' /tmp/tlmail-admins-two.json)" = "2"
+api -X DELETE "$BASE_URL/api/admins/$new_admin_id" -H "Authorization: Bearer $ADMIN_TOKEN" > /dev/null
+api "$BASE_URL/api/admins" -H "Authorization: Bearer $ADMIN_TOKEN" > /tmp/tlmail-admins-after.json
+test "$(jq '.admins | length' /tmp/tlmail-admins-after.json)" = "1"
+
 api() {
   curl --fail --silent --show-error --max-time 30 "$@"
 }
@@ -97,4 +112,4 @@ api "$BASE_URL/api/events?origin=real&mailboxId=$mailbox_id" \
 test "$(jq '[.events[] | select(.eventType == "new_message")] | length' /tmp/tlmail-events.json)" = "1"
 test "$(jq '[.events[] | select(.eventType == "message_moved")] | length' /tmp/tlmail-events.json)" = "1"
 
-printf '%s\n' 'D1 smoke test passed: admin login, mailbox discovery, new message, idempotent retries, and folder movement.'
+printf '%s\n' 'D1 smoke test passed: admin login and management, mailbox discovery, new message, idempotent retries, and folder movement.'
