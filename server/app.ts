@@ -127,6 +127,14 @@ async function requireUser(req: AuthedRequest, res: Response, next: NextFunction
   }
 }
 
+function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (req.currentUser?.role !== 'admin') {
+    res.status(403).json({ error: 'Accès réservé aux administrateurs.' });
+    return;
+  }
+  next();
+}
+
 // Limiteur de débit simple en mémoire (protège login / setup / register)
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 function checkRateLimit(bucketKey: string, maxRequests: number, windowMs: number): boolean {
@@ -441,12 +449,12 @@ const adminCreateSchema = z.object({
   password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(200),
 });
 
-app.get('/api/admins', requireUser, async (_req, res) => {
+app.get('/api/admins', requireUser, requireAdmin, async (_req, res) => {
   const admins = await repo.listAdminUsers();
   res.json({ admins });
 });
 
-app.post('/api/admins', requireUser, async (req, res) => {
+app.post('/api/admins', requireUser, requireAdmin, async (req, res) => {
   const parsed = adminCreateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides.' });
@@ -475,7 +483,7 @@ app.post('/api/admins', requireUser, async (req, res) => {
   }
 });
 
-app.delete('/api/admins/:id', requireUser, async (req: AuthedRequest, res) => {
+app.delete('/api/admins/:id', requireUser, requireAdmin, async (req: AuthedRequest, res) => {
   if (req.currentUser?.id === req.params.id) {
     res.status(400).json({ error: 'Vous ne pouvez pas supprimer votre propre compte pendant votre session.' });
     return;
