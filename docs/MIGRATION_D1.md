@@ -16,13 +16,17 @@
    ```bash
    npm run cf:db:create
    ```
-3. Copier le `database_id` retourné dans `wrangler.toml`, à la place de la valeur temporaire `00000000-0000-0000-0000-000000000000`.
+3. Copier le `database_id` retourné dans `wrangler.toml`, (la configuration du dépôt contient déjà l'identifiant D1 du compte dédié).
 4. Appliquer le schéma distant :
    ```bash
    npm run cf:db:migrate:remote
    ```
 
 Les migrations sont dans `server/db/migrations/`. Wrangler conserve leur historique dans sa table de migrations D1.
+
+## Comptes administrateurs
+
+Le premier compte administrateur est créé une seule fois avec `INITIAL_ADMIN_SETUP_KEY`. Ensuite, les administrateurs peuvent ajouter ou supprimer d'autres comptes depuis **Paramètres → Comptes administrateurs**. Le dernier administrateur ne peut pas être supprimé.
 
 ## Secrets obligatoires
 
