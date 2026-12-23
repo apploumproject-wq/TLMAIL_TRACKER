@@ -435,6 +435,59 @@ app.get('/api/auth/me', requireUser, (req: AuthedRequest, res) => {
   res.json({ user: req.currentUser });
 });
 
+const adminCreateSchema = z.object({
+  email: z.string().email('Adresse e-mail invalide.').max(200),
+  displayName: z.string().min(2, 'Nom trop court.').max(120),
+  password: z.string().min(8, 'Le mot de passe doit contenir au moins 8 caractères.').max(200),
+});
+
+app.get('/api/admins', requireUser, async (_req, res) => {
+  const admins = await repo.listAdminUsers();
+  res.json({ admins });
+});
+
+app.post('/api/admins', requireUser, async (req, res) => {
+  const parsed = adminCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Données invalides.' });
+    return;
+  }
+  if (await repo.findUserByEmail(parsed.data.email)) {
+    res.status(409).json({ error: 'Cette adresse e-mail possède déjà un compte.' });
+    return;
+  }
+  try {
+    const passwordHash = await hashPassword(parsed.data.password);
+    const admin = await repo.createUser({
+      email: parsed.data.email,
+      displayName: parsed.data.displayName,
+      passwordHash,
+      role: 'admin',
+    });
+    res.status(201).json({ admin });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (message.toLowerCase().includes('unique')) {
+      res.status(409).json({ error: 'Cette adresse e-mail possède déjà un compte.' });
+      return;
+    }
+    throw error;
+  }
+});
+
+app.delete('/api/admins/:id', requireUser, async (req: AuthedRequest, res) => {
+  if (req.currentUser?.id === req.params.id) {
+    res.status(400).json({ error: 'Vous ne pouvez pas supprimer votre propre compte pendant votre session.' });
+    return;
+  }
+  const deleted = await repo.deleteAdminUser(req.params.id);
+  if (!deleted) {
+    res.status(409).json({ error: 'Impossible de supprimer ce compte : il doit rester au moins un administrateur.' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
 // -----------------------------------------------------------------------------
 // API REST dédiée à l'Agent Windows
 // -----------------------------------------------------------------------------
