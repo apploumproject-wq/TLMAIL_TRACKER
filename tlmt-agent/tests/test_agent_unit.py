@@ -199,6 +199,42 @@ class TestTLMTAgentUnit(unittest.TestCase):
         junk = next(f for f in folders if f.name == "Courrier indésirable")
         self.assertTrue(junk.is_technical_or_archive)
 
+    def test_excluded_deleted_items_folder_is_never_scanned_even_if_stale_config_lists_it(self) -> None:
+        store = _avr_store(
+            [
+                FakeMessage(
+                    "<deleted@avr>",
+                    "SK-DELETED",
+                    "E-DELETED",
+                    "2026-12-22T09:00:00Z",
+                    "Éléments supprimés",
+                )
+            ]
+        )
+        store.folders.append(("f-deleted", "Éléments supprimés", None))
+        cfg = ServerConfig(
+            server_time="2026-12-22T14:00:00Z",
+            mailboxes=[
+                ServerMailboxConfig(
+                    email="avrplomberie@avrplomberie.fr",
+                    company_name="AVR PLOMBERIE",
+                    monitoring_enabled=True,
+                    # Même si une ancienne configuration serveur le mentionne,
+                    # un dossier technique exclu par défaut ne doit jamais être lu.
+                    monitored_folders=["Éléments supprimés"],
+                )
+            ],
+        )
+        api = MockApiClient(cfg)
+        engine = self._make_engine(FakeOutlookBackend([store]), api)
+
+        result = engine.run_sync_cycle()
+
+        self.assertEqual(result["messagesExamined"], 0)
+        self.assertEqual(result["newMessages"], 0)
+        self.assertEqual(result["movedMessages"], 0)
+        self.assertEqual(len(api.sync_batches), 0)
+
     def test_04_to_07_baseline_known_new_and_move(self) -> None:
         store = _avr_store(
             [
