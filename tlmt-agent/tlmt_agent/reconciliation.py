@@ -138,6 +138,7 @@ def reconcile_mailbox_scan(
     detected_at: str,
     is_initial_baseline: bool,
     baseline_at: Optional[str] = None,
+    metadata_backfill: bool = False,
 ) -> SyncBatchPlan:
     """Compare l'observation courante aux observations locales précédentes."""
     low_email = mailbox_email.strip().lower()
@@ -222,6 +223,11 @@ def reconcile_mailbox_scan(
             )
             already_known_count += 1
         else:
+            # Une seule passe de rattrapage après mise à jour de l'agent :
+            # renvoie les métadonnées des messages déjà connus au serveur,
+            # sans créer de nouvel événement ni de déplacement.
+            if metadata_backfill and (msg.received_at or msg.sender_email or msg.subject):
+                present_messages.append(_build_api_item(msg, folder_path=msg.folder_path))
             already_known_count += 1
 
     # Une disparition d'un message précédemment observé n'est pas un déplacement.
