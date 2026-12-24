@@ -1534,6 +1534,8 @@ export class TrackingRepository {
       current_folder_id: string;
       current_folder_path: string;
       received_at: string | null;
+      sender_email: string | null;
+      subject: string | null;
       first_seen_at: string;
       last_moved_at: string | null;
       last_seen_at: string;
@@ -1605,6 +1607,8 @@ export class TrackingRepository {
         currentFolderId: r.current_folder_id,
         currentFolderPath: r.current_folder_path,
         receivedAt: r.received_at,
+        senderEmail: r.sender_email,
+        subject: r.subject,
         firstSeenAt: r.first_seen_at,
         lastMovedAt: r.last_moved_at,
         lastSeenAt: r.last_seen_at,
