@@ -111,6 +111,7 @@ export interface TrackedMessage {
   currentFolderId: string;
   currentFolderPath: string | null;
   currentFolderIsMonitored: boolean;
+  isPresent: boolean;
   receivedAt: string | null;
   senderEmail: string | null;
   subject: string | null;
