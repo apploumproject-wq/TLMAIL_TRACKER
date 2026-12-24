@@ -319,6 +319,14 @@ class LocalDatabase:
         ).fetchone()
         return bool(row and row["baseline_completed"])
 
+    def get_baseline_completed_at(self, mailbox_email: str) -> Optional[str]:
+        """Retourne l'horodatage de la première baseline, stable entre les synchronisations."""
+        row = self._conn.execute(
+            "SELECT last_synced_at FROM mailboxes WHERE smtp_address = ? AND baseline_completed = 1",
+            (mailbox_email.strip().lower(),),
+        ).fetchone()
+        return row["last_synced_at"] if row else None
+
     def get_cached_mailbox_config(self, mailbox_email: str) -> Optional[tuple[bool, list[str]]]:
         row = self._conn.execute(
             "SELECT monitoring_enabled, monitored_folders_json FROM mailboxes WHERE smtp_address = ?",
