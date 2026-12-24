@@ -149,7 +149,7 @@ export function HistoryView({ origin }: HistoryViewProps) {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Rechercher dossier ou Message-ID..."
+            placeholder="Rechercher dossier, expéditeur, objet ou Message-ID..."
             className="h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </div>
@@ -289,6 +289,12 @@ export function HistoryView({ origin }: HistoryViewProps) {
                 <div className="text-slate-500 whitespace-nowrap">
                   {msg.companyName} · <span className="font-mono">{msg.mailboxEmail}</span>
                 </div>
+              </div>
+              <div className="mt-2 text-sm text-slate-900 font-medium break-words">
+                {msg.subject || 'Objet non disponible'}
+              </div>
+              <div className="mt-1 text-xs text-slate-600 break-all">
+                Expéditeur : {msg.senderEmail || 'Non disponible'}
               </div>
               <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
                 Reçu : {formatDateTime(msg.receivedAt)} · Première détection : {formatDateTime(msg.firstSeenAt)} · Dernier déplacement : {formatDateTime(msg.lastMovedAt)}
