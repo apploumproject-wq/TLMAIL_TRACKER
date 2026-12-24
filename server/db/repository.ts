@@ -72,6 +72,7 @@ export interface SyncPayloadInput {
   newMessages?: SyncMessageInput[];
   movedMessages?: SyncExplicitMoveInput[];
   presentMessages?: SyncMessageInput[];
+  missingMessages?: Array<Pick<SyncMessageInput, 'internetMessageId' | 'entryId' | 'fingerprint' | 'receivedAt'>>;
 }
 
 export interface DashboardFilter {
@@ -1245,13 +1246,13 @@ export class TrackingRepository {
           await this.db.run(
             `UPDATE tracked_messages
              SET current_folder_id = ?, last_moved_at = ?, last_seen_at = ?, entry_id = COALESCE(?, entry_id),
-                 sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject)
+                 sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject), is_present = 1
              WHERE id = ?`,
             [toFolder.id, movedAt, syncedAt, entryId, senderEmail, subject, messageId],
           );
         } else {
           await this.db.run(
-            `UPDATE tracked_messages SET sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject) WHERE id = ?`,
+            `UPDATE tracked_messages SET sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject), is_present = 1 WHERE id = ?`,
             [senderEmail, subject, messageId],
           );
           // Si le message a été créé directement dans le dossier cible juste avant (cas d'un explicit_move initial),
@@ -1404,7 +1405,7 @@ export class TrackingRepository {
               msg.subject?.trim() || null,
             );
           } else {
-            await this.db.run(`UPDATE tracked_messages SET last_seen_at = ?, entry_id = COALESCE(?, entry_id), sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject) WHERE id = ?`, [
+            await this.db.run(`UPDATE tracked_messages SET last_seen_at = ?, entry_id = COALESCE(?, entry_id), sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject), is_present = 1 WHERE id = ?`, [
               syncedAt,
               msg.entryId?.trim() || null,
               msg.senderEmail?.trim() || null,
@@ -1472,7 +1473,15 @@ export class TrackingRepository {
         }
       }
 
-      // 4. Mise à jour des statuts boîte, agent, sync_run et journal
+      // 4. Messages absents de tous les dossiers surveillés : position inconnue,
+      // sans fabriquer de déplacement ni supprimer le parcours historique.
+      for (const missing of payload.missingMessages ?? []) {
+        const match = await findMessageMatch(missing);
+        if (!match) continue;
+        await this.db.run('UPDATE tracked_messages SET is_present = 0 WHERE id = ?', [match.id]);
+      }
+
+      // 5. Mise à jour des statuts boîte, agent, sync_run et journal
       await this.db.run(
         `UPDATE mailboxes
          SET detection_status = 'detected', last_sync_at = ?, last_agent_id = ?, updated_at = ?
@@ -1628,6 +1637,7 @@ export class TrackingRepository {
       current_folder_id: string;
       current_folder_path: string | null;
       current_folder_is_monitored: number | null;
+      is_present: number;
       received_at: string | null;
       sender_email: string | null;
       subject: string | null;
@@ -1703,6 +1713,7 @@ export class TrackingRepository {
         currentFolderId: r.current_folder_id,
         currentFolderPath: r.current_folder_path,
         currentFolderIsMonitored: r.current_folder_is_monitored === 1,
+        isPresent: r.is_present === 1,
         receivedAt: r.received_at,
         senderEmail: r.sender_email,
         subject: r.subject,
