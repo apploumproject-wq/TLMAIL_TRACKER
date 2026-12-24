@@ -244,7 +244,17 @@ class SyncEngine:
 
                 payload = json.loads(row["payload_json"])
                 if batch_type == "discovery":
-                    self.api.send_discovery(active_token, payload.get("mailboxes", []))
+                    # Les inventaires Outlook peuvent contenir des centaines de dossiers.
+                    # Le serveur D1 traite chaque dossier de façon séquentielle : fractionner
+                    # les anciens lots également, sans perdre leur ACK SQLite global.
+                    for mailbox in payload.get("mailboxes", []):
+                        folders = mailbox.get("folders", [])
+                        folder_chunks = _chunk_list(folders, 10) or [[]]
+                        for folder_chunk in folder_chunks:
+                            self.api.send_discovery(
+                                active_token,
+                                [{**mailbox, "folders": folder_chunk}],
+                            )
                 else:
                     status_code, _ = self.api.send_sync(active_token, payload)
                     if status_code not in (200, 202):
