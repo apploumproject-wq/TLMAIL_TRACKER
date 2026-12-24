@@ -402,6 +402,56 @@ class TestTLMTAgentUnit(unittest.TestCase):
         self.assertEqual(missing[0]["internetMessageId"], "<gone@avr>")
         self.assertEqual(missing[0]["receivedAt"], "2026-12-22T10:00:00Z")
 
+    def test_reappearing_message_does_not_create_a_move_from_stale_folder(self) -> None:
+        store = _avr_store([
+            FakeMessage("<reappeared@avr>", "SK-REAPPEARED", "E-OLD", "2026-12-22T10:00:00Z", "Boîte de réception"),
+        ])
+        config = ServerConfig(
+            server_time="2026-12-24T10:00:00Z",
+            mailboxes=[
+                ServerMailboxConfig(
+                    email="avrplomberie@avrplomberie.fr",
+                    company_name="AVR PLOMBERIE",
+                    monitoring_enabled=True,
+                    monitored_folders=[
+                        "Boîte de réception",
+                        "Boîte de réception/01 - Demandes à saisir",
+                    ],
+                    excluded_folders=[],
+                )
+            ],
+        )
+        api = MockApiClient(config)
+        engine = self._make_engine(FakeOutlookBackend([store]), api)
+
+        engine.run_sync_cycle()  # Baseline dans Inbox
+
+        # Le message disparaît du périmètre : son emplacement devient Unknown.
+        store.messages = []
+        second = engine.run_sync_cycle()
+        self.assertEqual(second["movedMessages"], 0)
+        self.assertEqual(api.sync_batches[-1]["missingMessages"][0]["internetMessageId"], "<reappeared@avr>")
+
+        # Il réapparaît dans un autre dossier surveillé avec un EntryID différent.
+        # Le passage par d'éventuels dossiers non surveillés reste inconnu.
+        store.messages = [
+            FakeMessage(
+                "<reappeared@avr>",
+                "SK-REAPPEARED",
+                "E-NEW",
+                "2026-12-22T10:00:00Z",
+                "Boîte de réception/01 - Demandes à saisir",
+            )
+        ]
+        third = engine.run_sync_cycle()
+        self.assertEqual(third["newMessages"], 0)
+        self.assertEqual(third["movedMessages"], 0)
+        self.assertEqual(api.sync_batches[-1]["movedMessages"], [])
+        self.assertEqual(
+            api.sync_batches[-1]["presentMessages"][0]["folderPath"],
+            "Boîte de réception/01 - Demandes à saisir",
+        )
+
     def test_discovery_queue_keeps_original_batch_when_a_subchunk_fails(self) -> None:
         class FailingDiscoveryApi(MockApiClient):
             def __init__(self, config):
