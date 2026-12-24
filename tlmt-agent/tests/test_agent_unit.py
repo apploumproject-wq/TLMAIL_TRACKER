@@ -13,12 +13,57 @@ if str(ROOT) not in sys.path:
 
 from tests.fake_outlook import FakeMessage, FakeOutlookBackend, FakeStore
 from tlmt_agent.api_client import ApiError, _assert_no_forbidden_keys
+from tlmt_agent.autostart import register_autostart
 from tlmt_agent.config import AgentConfig, normalize_server_url
 from tlmt_agent.local_db import LocalDatabase
 from tlmt_agent.logging_setup import redact_secrets
 from tlmt_agent.models import ServerConfig, ServerMailboxConfig
 from tlmt_agent.security import SecretStorageError, protect_secret
 from tlmt_agent.sync_engine import SyncEngine
+
+
+class TestWindowsAutoStart(unittest.TestCase):
+    def test_registers_current_user_run_entry_with_config_path(self) -> None:
+        class FakeWinreg:
+            HKEY_CURRENT_USER = object()
+            KEY_SET_VALUE = 2
+            REG_SZ = 1
+
+            def __init__(self) -> None:
+                self.values = {}
+                self.closed = False
+
+            def OpenKey(self, root, path, reserved, access):
+                self.assertions = (root, path, reserved, access)
+                return "fake-key"
+
+            def SetValueEx(self, key, name, reserved, value_type, value):
+                self.values[name] = (key, value_type, value)
+
+            def CloseKey(self, key):
+                self.closed = key == "fake-key"
+
+        registry = FakeWinreg()
+        ok = register_autostart(
+            Path("C:/Users/Test/AppData/Local/TLMT-Agent/config.json"),
+            executable_path="C:/Program Files/TLMT-Agent/TLMT-Agent.exe",
+            winreg_module=registry,
+            platform_name="win32",
+            frozen=True,
+        )
+        self.assertTrue(ok)
+        command = registry.values["TLMT Windows Agent"][2]
+        self.assertIn("TLMT-Agent.exe", command)
+        self.assertIn("--config", command)
+        self.assertTrue(registry.closed)
+
+    def test_does_not_register_outside_packaged_windows_app(self) -> None:
+        self.assertFalse(
+            register_autostart(Path("config.json"), platform_name="linux", frozen=True)
+        )
+        self.assertFalse(
+            register_autostart(Path("config.json"), platform_name="win32", frozen=False)
+        )
 
 
 class MockApiClient:
