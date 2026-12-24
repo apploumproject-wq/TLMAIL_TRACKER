@@ -760,6 +760,7 @@ app.get('/api/messages', requireUser, async (req, res) => {
     mailboxId: typeof req.query.mailboxId === 'string' && req.query.mailboxId ? req.query.mailboxId : undefined,
     folderId: typeof req.query.folderId === 'string' && req.query.folderId ? req.query.folderId : undefined,
     search: typeof req.query.search === 'string' ? req.query.search : undefined,
+    periodDays: Number(req.query.periodDays) || undefined,
     limit: Number(req.query.limit) || 50,
   });
   res.json({ messages });
