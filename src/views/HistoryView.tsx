@@ -56,7 +56,7 @@ export function HistoryView({ origin }: HistoryViewProps) {
 
       const [evRes, msgRes] = await Promise.all([
         apiRequest<{ events: EmailEvent[] }>(`/api/events?${qs.toString()}`),
-        apiRequest<{ messages: TrackedMessage[] }>(`/api/messages?origin=${origin}${companyId ? `&companyId=${encodeURIComponent(companyId)}` : ''}${mailboxId ? `&mailboxId=${encodeURIComponent(mailboxId)}` : ''}${search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''}&limit=200`),
+        apiRequest<{ messages: TrackedMessage[] }>(`/api/messages?origin=${origin}${companyId ? `&companyId=${encodeURIComponent(companyId)}` : ''}${mailboxId ? `&mailboxId=${encodeURIComponent(mailboxId)}` : ''}${search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''}${periodDays ? `&periodDays=${periodDays}` : ''}&limit=200`),
       ]);
       setEvents(evRes.events);
       setMessages(msgRes.messages);
