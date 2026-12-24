@@ -10,6 +10,7 @@ Règles métier strictes :
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timezone
 from typing import Optional
 
 from .models import DetectedFolder, ObservedMessageMeta, SyncBatchPlan
@@ -34,6 +35,30 @@ def compute_message_fingerprint(
         ]
     )
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()
+
+
+def _was_received_before_baseline(received_at: Optional[str], baseline_at: Optional[str]) -> bool:
+    """Repère un ancien message découvert tardivement après la baseline locale.
+
+    Outlook Cached Exchange Mode peut n'exposer d'abord qu'une partie des messages
+    locaux. Les éléments plus anciens chargés ensuite ne doivent pas devenir de
+    faux événements « nouveau message ». En cas de date absente/invalide, on reste
+    conservateur et on ne les compte pas comme nouveaux.
+    """
+    if not baseline_at:
+        return False
+    if not received_at:
+        return True
+    try:
+        received = datetime.fromisoformat(received_at.replace("Z", "+00:00"))
+        baseline = datetime.fromisoformat(baseline_at.replace("Z", "+00:00"))
+        if received.tzinfo is None:
+            received = received.replace(tzinfo=timezone.utc)
+        if baseline.tzinfo is None:
+            baseline = baseline.replace(tzinfo=timezone.utc)
+        return received <= baseline
+    except (TypeError, ValueError):
+        return True
 
 
 def _safe_id(value: Optional[str], max_len: int = 400) -> Optional[str]:
@@ -103,6 +128,7 @@ def reconcile_mailbox_scan(
     current_messages: list[ObservedMessageMeta],
     detected_at: str,
     is_initial_baseline: bool,
+    baseline_at: Optional[str] = None,
 ) -> SyncBatchPlan:
     """Compare l'observation courante aux observations locales précédentes."""
     low_email = mailbox_email.strip().lower()
@@ -157,7 +183,9 @@ def reconcile_mailbox_scan(
     for msg in current_messages:
         match = find_match(msg)
         if match is None:
-            if is_initial_baseline:
+            if is_initial_baseline or _was_received_before_baseline(msg.received_at, baseline_at):
+                # Message déjà présent sur Exchange avant notre première observation,
+                # mais téléchargé/visible localement seulement après (cache Outlook).
                 present_messages.append(_build_api_item(msg, folder_path=msg.folder_path))
             else:
                 new_messages.append(_build_api_item(msg, folder_path=msg.folder_path))
