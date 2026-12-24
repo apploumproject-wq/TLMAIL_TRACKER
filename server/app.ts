@@ -805,6 +805,9 @@ app.get('/api/events/export', requireUser, async (req, res) => {
     'Dossier destination',
     'Méthode de rapprochement',
     'Identifiant message',
+    'Date de réception Outlook (ISO)',
+    'Expéditeur',
+    'Objet',
     'Résumé',
   ];
 
@@ -820,6 +823,9 @@ app.get('/api/events/export', requireUser, async (req, res) => {
       ev.toFolderPath ?? '',
       ev.reconciliationMethod ?? '',
       ev.internetMessageId ?? '',
+      ev.receivedAt ?? '',
+      ev.senderEmail ?? '',
+      ev.subject ?? '',
       ev.summary,
     ]
       .map(escapeCsvCell)
