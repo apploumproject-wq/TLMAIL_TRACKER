@@ -759,6 +759,7 @@ app.get('/api/messages', requireUser, async (req, res) => {
     companyId: typeof req.query.companyId === 'string' && req.query.companyId ? req.query.companyId : undefined,
     mailboxId: typeof req.query.mailboxId === 'string' && req.query.mailboxId ? req.query.mailboxId : undefined,
     folderId: typeof req.query.folderId === 'string' && req.query.folderId ? req.query.folderId : undefined,
+    search: typeof req.query.search === 'string' ? req.query.search : undefined,
     limit: Number(req.query.limit) || 50,
   });
   res.json({ messages });
