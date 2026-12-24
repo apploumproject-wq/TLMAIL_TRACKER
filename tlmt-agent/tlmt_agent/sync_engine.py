@@ -419,6 +419,7 @@ class SyncEngine:
 
                 previous_rows = self.db.load_observed_messages(email)
                 is_baseline = not self.db.is_baseline_completed(email)
+                baseline_at = None if is_baseline else self.db.get_baseline_completed_at(email)
                 plan = reconcile_mailbox_scan(
                     mailbox_email=email,
                     monitored_folders=monitored_folders,
@@ -426,6 +427,7 @@ class SyncEngine:
                     current_messages=current_messages,
                     detected_at=synced_at,
                     is_initial_baseline=is_baseline,
+                    baseline_at=baseline_at,
                 )
 
                 # Met en file d'attente AVANT de marquer la baseline comme terminée
