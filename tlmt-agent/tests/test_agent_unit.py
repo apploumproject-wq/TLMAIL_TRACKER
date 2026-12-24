@@ -345,6 +345,45 @@ class TestTLMTAgentUnit(unittest.TestCase):
             "Boîte de réception/03 - Demandes traitées",
         )
 
+    def test_queued_sync_batch_is_split_into_idempotent_parts(self) -> None:
+        api = MockApiClient(ServerConfig(server_time="2026-12-24T10:00:00Z"))
+        engine = self._make_engine(FakeOutlookBackend([_avr_store()]), api)
+        messages = [
+            {
+                "internetMessageId": f"<backfill-{i}@avr>",
+                "senderEmail": f"client{i}@example.fr",
+                "subject": f"Historique {i}",
+                "receivedAt": "2026-12-20T09:00:00Z",
+                "folderPath": "Boîte de réception",
+            }
+            for i in range(77)
+        ]
+        self.db.enqueue_batch(
+            "sync-existing-backfill",
+            "sync",
+            {
+                "idempotencyKey": "sync-existing-backfill",
+                "mailboxEmail": "avrplomberie@avrplomberie.fr",
+                "syncedAt": "2026-12-24T10:00:00Z",
+                "folders": [],
+                "newMessages": [],
+                "movedMessages": [],
+                "presentMessages": messages,
+                "missingMessages": [],
+            },
+        )
+
+        sent, failed = engine.flush_pending_batches(token=api.token, force_all=True)
+
+        self.assertEqual((sent, failed), (1, 0))
+        self.assertEqual([len(batch["presentMessages"]) for batch in api.sync_batches], [50, 27])
+        self.assertEqual(len({batch["idempotencyKey"] for batch in api.sync_batches}), 2)
+        self.assertEqual(
+            sum(len(batch["presentMessages"]) for batch in api.sync_batches),
+            77,
+        )
+        self.assertEqual(self.db.count_pending_batches(), 0)
+
     def test_discovery_queue_splits_large_mailbox_payload_before_server_send(self) -> None:
         api = MockApiClient(ServerConfig(server_time="2026-12-24T10:00:00Z"))
         engine = self._make_engine(FakeOutlookBackend([_avr_store()]), api)
