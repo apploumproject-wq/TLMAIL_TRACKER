@@ -112,6 +112,11 @@ class LocalDatabase:
             CREATE INDEX IF NOT EXISTS idx_obs_mailbox_folder
                 ON observed_messages (mailbox_email, current_folder_path);
 
+            CREATE TABLE IF NOT EXISTS metadata_backfill_state (
+                mailbox_email TEXT PRIMARY KEY,
+                completed_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS pending_batches (
                 idempotency_key TEXT PRIMARY KEY,
                 batch_type TEXT NOT NULL, -- discovery | sync
@@ -353,6 +358,24 @@ class LocalDatabase:
             [str(p) for p in monitored],
             [str(p) for p in excluded],
         )
+
+    def is_metadata_backfill_completed(self, mailbox_email: str) -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM metadata_backfill_state WHERE mailbox_email = ?",
+            (mailbox_email.strip().lower(),),
+        ).fetchone()
+        return row is not None
+
+    def mark_metadata_backfill_completed(self, mailbox_email: str, completed_at: str) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO metadata_backfill_state (mailbox_email, completed_at)
+            VALUES (?, ?)
+            ON CONFLICT(mailbox_email) DO UPDATE SET completed_at = excluded.completed_at
+            """,
+            (mailbox_email.strip().lower(), completed_at),
+        )
+        self._conn.commit()
 
     def mark_baseline_completed(self, mailbox_email: str, synced_at: str) -> None:
         self._conn.execute(
