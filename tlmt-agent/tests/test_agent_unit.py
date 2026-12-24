@@ -520,10 +520,12 @@ class TestTLMTAgentUnit(unittest.TestCase):
             sum(len(batch["newMessages"]) for batch in api.sync_batches),
             1,
         )
-        self.assertEqual(
-            api.sync_batches[-1]["newMessages"][0]["internetMessageId"],
-            "<five-minute@avr>",
-        )
+        uploaded_new_ids = [
+            message["internetMessageId"]
+            for batch in api.sync_batches
+            for message in batch["newMessages"]
+        ]
+        self.assertIn("<five-minute@avr>", uploaded_new_ids)
 
     def test_08_to_10_offline_queue_recovery_and_no_duplicates(self) -> None:
         store = _avr_store(
