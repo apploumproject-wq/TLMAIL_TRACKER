@@ -2,6 +2,9 @@ name: Deploy TLMail Tracking to Cloudflare
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - cloudflare-migration
 
 permissions:
   contents: read
