@@ -109,7 +109,8 @@ export interface TrackedMessage {
   entryId: string | null;
   fingerprint: string | null;
   currentFolderId: string;
-  currentFolderPath: string;
+  currentFolderPath: string | null;
+  currentFolderIsMonitored: boolean;
   receivedAt: string | null;
   senderEmail: string | null;
   subject: string | null;
