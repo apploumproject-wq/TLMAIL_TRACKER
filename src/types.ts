@@ -132,6 +132,9 @@ export interface EmailEvent {
   agentName: string | null;
   messageId: string | null;
   internetMessageId: string | null;
+  receivedAt: string | null;
+  senderEmail: string | null;
+  subject: string | null;
   fromFolderPath: string | null;
   toFolderPath: string | null;
   reconciliationMethod: ReconciliationMethod | null;
