@@ -344,6 +344,58 @@ class TestTLMTAgentUnit(unittest.TestCase):
             "Boîte de réception/03 - Demandes traitées",
         )
 
+    def test_discovery_queue_splits_large_mailbox_payload_before_server_send(self) -> None:
+        api = MockApiClient(ServerConfig(server_time="2026-12-24T10:00:00Z"))
+        engine = self._make_engine(FakeOutlookBackend([_avr_store()]), api)
+        folders = [
+            {
+                "externalFolderId": f"folder-{i}",
+                "parentFolderId": None,
+                "fullPath": f"Root/Folder {i}",
+                "name": f"Folder {i}",
+                "currentMessageCount": i,
+            }
+            for i in range(27)
+        ]
+        self.db.enqueue_batch(
+            "disc-large-test",
+            "discovery",
+            {"mailboxes": [{"email": "avrplomberie@avrplomberie.fr", "folders": folders}]},
+        )
+
+        sent, failed = engine.flush_pending_batches(token=api.token, force_all=True)
+
+        self.assertEqual((sent, failed), (1, 0))
+        self.assertEqual([len(batch[0]["folders"]) for batch in api.discoveries], [10, 10, 7])
+        self.assertEqual(self.db.count_pending_batches(), 0)
+
+    def test_discovery_queue_keeps_original_batch_when_a_subchunk_fails(self) -> None:
+        class FailingDiscoveryApi(MockApiClient):
+            def __init__(self, config):
+                super().__init__(config)
+                self.calls = 0
+
+            def send_discovery(self, token, mailboxes_payload):
+                self.calls += 1
+                if self.calls == 2:
+                    raise ApiError("Réseau indisponible : timeout", transient=True)
+                return super().send_discovery(token, mailboxes_payload)
+
+        api = FailingDiscoveryApi(ServerConfig(server_time="2026-12-24T10:00:00Z"))
+        engine = self._make_engine(FakeOutlookBackend([_avr_store()]), api)
+        folders = [{"fullPath": f"Root/Folder {i}"} for i in range(25)]
+        self.db.enqueue_batch(
+            "disc-retry-test",
+            "discovery",
+            {"mailboxes": [{"email": "avrplomberie@avrplomberie.fr", "folders": folders}]},
+        )
+
+        sent, failed = engine.flush_pending_batches(token=api.token, force_all=True)
+
+        self.assertEqual((sent, failed), (0, 1))
+        self.assertEqual(self.db.count_pending_batches(), 1)
+        self.assertEqual(api.calls, 2)
+
     def test_08_to_10_offline_queue_recovery_and_no_duplicates(self) -> None:
         store = _avr_store(
             [FakeMessage("<m1@avr>", "SK1", "E1", "2026-12-22T09:00:00Z", "Boîte de réception")]
