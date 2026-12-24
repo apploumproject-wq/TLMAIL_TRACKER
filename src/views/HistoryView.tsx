@@ -258,6 +258,14 @@ export function HistoryView({ origin }: HistoryViewProps) {
                       </td>
                       <td className="px-3 py-3 text-xs text-slate-700 max-w-md">
                         <div>{ev.summary}</div>
+                        {(ev.subject || ev.senderEmail) && (
+                          <div className="mt-1 text-slate-600">
+                            {ev.subject ? `Objet : ${ev.subject}` : ''}{ev.subject && ev.senderEmail ? ' · ' : ''}{ev.senderEmail ? `Expéditeur : ${ev.senderEmail}` : ''}
+                          </div>
+                        )}
+                        {ev.receivedAt && (
+                          <div className="mt-0.5 text-[11px] text-slate-500">Reçu dans Outlook : {formatDateTime(ev.receivedAt)}</div>
+                        )}
                         {ev.internetMessageId && (
                           <div className="font-mono text-[11px] text-slate-400 mt-0.5 truncate">
                             {ev.internetMessageId}
