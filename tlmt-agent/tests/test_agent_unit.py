@@ -528,6 +528,58 @@ class TestTLMTAgentUnit(unittest.TestCase):
         self.assertEqual(r_repeat["movedMessages"], 0)
         self.assertEqual(sum(len(b["newMessages"]) for b in api.sync_batches), 1)
 
+    def test_move_keeps_last_known_sender_subject_and_received_date_when_outlook_omits_them(self) -> None:
+        folder = DetectedFolder(
+            mailbox_email="avrplomberie@avrplomberie.fr",
+            external_folder_id="f-inbox",
+            parent_folder_id=None,
+            name="Boîte de réception",
+            full_path="Boîte de réception",
+            current_message_count=1,
+        )
+        current = ObservedMessageMeta(
+            mailbox_email="avrplomberie@avrplomberie.fr",
+            folder_path="Boîte de réception/03 - Demandes traitées",
+            entry_id="E-NEW",
+            store_id="store-avr-main",
+            pr_search_key="SK-MOVE",
+            internet_message_id="<move-details@avr>",
+            received_at=None,
+            fingerprint="fp-move-details",
+            sender_email=None,
+            subject=None,
+        )
+        previous = [{
+            "id": 42,
+            "internet_message_id": "<move-details@avr>",
+            "pr_search_key": "SK-MOVE",
+            "entry_id": "E-OLD",
+            "fingerprint": "fp-move-details",
+            "current_folder_path": "Boîte de réception/02 - Documents à associer",
+            "received_at": "2026-12-23T08:15:00Z",
+            "sender_email": "client@example.fr",
+            "subject": "Facture à associer",
+            "is_present_last_scan": 1,
+        }]
+
+        plan = reconcile_mailbox_scan(
+            mailbox_email="avrplomberie@avrplomberie.fr",
+            monitored_folders=[folder],
+            previous_rows=previous,
+            current_messages=[current],
+            detected_at="2026-12-24T09:45:31.595Z",
+            is_initial_baseline=False,
+        )
+
+        self.assertEqual(len(plan.moved_messages), 1)
+        move = plan.moved_messages[0]
+        self.assertEqual(move["senderEmail"], "client@example.fr")
+        self.assertEqual(move["subject"], "Facture à associer")
+        self.assertEqual(move["receivedAt"], "2026-12-23T08:15:00Z")
+        self.assertEqual(move["movedAt"], "2026-12-24T09:45:31.595Z")
+        self.assertEqual(move["entryId"], "E-NEW")
+        self.assertEqual(move["internetMessageId"], "<move-details@avr>")
+
     def test_late_loaded_exchange_history_is_not_counted_as_new(self) -> None:
         folder = DetectedFolder(
             mailbox_email="avrplomberie@avrplomberie.fr",
