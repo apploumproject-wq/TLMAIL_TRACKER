@@ -480,6 +480,53 @@ class TestTLMTAgentUnit(unittest.TestCase):
         self.assertEqual(self.db.count_pending_batches(), 1)
         self.assertEqual(api.calls, 2)
 
+    def test_five_minute_local_scan_queues_events_without_uploading(self) -> None:
+        store = _avr_store(
+            [FakeMessage("<base@avr>", "SK-BASE", "E-BASE", "2026-12-22T09:00:00Z", "Boîte de réception")]
+        )
+        api = MockApiClient(ServerConfig(
+            server_time="2026-12-24T09:00:00Z",
+            mailboxes=[ServerMailboxConfig(
+                email="avrplomberie@avrplomberie.fr",
+                company_name="AVR PLOMBERIE",
+                monitoring_enabled=True,
+                monitored_folders=["Boîte de réception"],
+                excluded_folders=[],
+            )],
+        ))
+        engine = self._make_engine(FakeOutlookBackend([store]), api)
+
+        # Premier démarrage : baseline, configuration et transmission initiale.
+        engine.run_sync_cycle()
+        sent_before = len(api.sync_batches)
+        discoveries_before = len(api.discoveries)
+
+        # Scan intermédiaire : l'événement est durablement mis en file SQLite,
+        # sans requête de transmission au serveur.
+        store.messages.append(
+            FakeMessage("<five-minute@avr>", "SK-5M", "E-5M", "2026-12-25T10:00:00Z", "Boîte de réception")
+        )
+        scanned = engine.run_sync_cycle(upload_to_server=False)
+        self.assertEqual(scanned["newMessages"], 1)
+        self.assertEqual(len(api.sync_batches), sent_before)
+        self.assertEqual(len(api.discoveries), discoveries_before)
+        self.assertGreater(self.db.count_pending_batches(), 0)
+
+        # À l'échéance des 30 minutes, le lot local est envoyé sans doublon.
+        uploaded = engine.run_sync_cycle(upload_to_server=True)
+        self.assertEqual(uploaded["newMessages"], 0)
+        self.assertEqual(self.db.count_pending_batches(), 0)
+        self.assertEqual(
+            sum(len(batch["newMessages"]) for batch in api.sync_batches),
+            1,
+        )
+        uploaded_new_ids = [
+            message["internetMessageId"]
+            for batch in api.sync_batches
+            for message in batch["newMessages"]
+        ]
+        self.assertIn("<five-minute@avr>", uploaded_new_ids)
+
     def test_08_to_10_offline_queue_recovery_and_no_duplicates(self) -> None:
         store = _avr_store(
             [FakeMessage("<m1@avr>", "SK1", "E1", "2026-12-22T09:00:00Z", "Boîte de réception")]

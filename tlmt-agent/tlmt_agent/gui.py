@@ -44,7 +44,8 @@ class AgentWorkerThread(threading.Thread):
         self.command_queue = command_queue
         self.event_queue = event_queue
         self._stop_event = threading.Event()
-        self._next_auto_sync = time.monotonic() + 10.0
+        self._next_detection = time.monotonic() + 10.0
+        self._next_upload = time.monotonic() + 10.0
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -81,20 +82,35 @@ class AgentWorkerThread(threading.Thread):
 
         engine = build_engine(config)
         self._emit_status(engine.snapshot)
-        # Premier cycle automatique dès le démarrage, puis intervalle normal.
-        self._next_auto_sync = time.monotonic() + 10.0
+        # Premier scan + envoi au démarrage, puis scans toutes les 5 min et envois toutes les 30 min.
+        self._next_detection = time.monotonic() + 10.0
+        self._next_upload = time.monotonic() + 10.0
 
         try:
             while not self._stop_event.is_set():
                 try:
                     cmd, payload = self.command_queue.get(timeout=1.0)
                 except queue.Empty:
-                    if time.monotonic() >= self._next_auto_sync:
-                        self._next_auto_sync = time.monotonic() + (config.sync_interval_minutes * 60)
+                    now = time.monotonic()
+                    if now >= self._next_detection:
+                        upload_due = now >= self._next_upload
                         try:
-                            engine.run_sync_cycle()
+                            result = engine.run_sync_cycle(upload_to_server=upload_due)
+                            self._next_detection = time.monotonic() + 5 * 60
+                            if upload_due:
+                                self._next_upload = time.monotonic() + (config.sync_interval_minutes * 60)
+                            mode = "Détection + envoi" if upload_due else "Détection locale"
+                            self._emit_message(
+                                "info",
+                                f"{mode} terminée : {result['messagesExamined']} message(s) examiné(s), "
+                                f"{result['pendingRemaining']} lot(s) en attente.",
+                            )
                         except Exception as exc:
-                            self._emit_message("error", f"Synchronisation automatique : {exc}")
+                            # On garde les lots SQLite ; la prochaine tentative n'interrompt pas Outlook.
+                            self._next_detection = time.monotonic() + 5 * 60
+                            if upload_due:
+                                self._next_upload = time.monotonic() + (config.sync_interval_minutes * 60)
+                            self._emit_message("error", f"Détection automatique : {exc}")
                     continue
 
                 if cmd == "stop":
@@ -116,7 +132,8 @@ class AgentWorkerThread(threading.Thread):
                         )
                     elif cmd == "sync_now":
                         res = engine.run_sync_cycle(enrollment_key=payload.get("enrollment_key"))
-                        self._next_auto_sync = time.monotonic() + (config.sync_interval_minutes * 60)
+                        self._next_detection = time.monotonic() + 5 * 60
+                        self._next_upload = time.monotonic() + (config.sync_interval_minutes * 60)
                         self._emit_message(
                             "info",
                             f"Sync terminée : {res['mailboxesSynced']} boîte(s), "
@@ -150,7 +167,8 @@ class AgentWorkerThread(threading.Thread):
                             db.save_enrollment_key(new_key)
 
                         engine = build_engine(config)
-                        self._next_auto_sync = time.monotonic() + (config.sync_interval_minutes * 60)
+                        self._next_detection = time.monotonic() + 5 * 60
+                        self._next_upload = time.monotonic() + (config.sync_interval_minutes * 60)
                         self._emit_message("info", "Configuration enregistrée localement.")
                         self._emit_status(engine.snapshot)
                 except Exception as exc:

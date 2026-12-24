@@ -86,15 +86,27 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(summary, indent=2, ensure_ascii=False))
             return 0
 
-        # Mode headless (ex. tâche planifiée Windows ou service utilisateur)
-        interval_sec = config.sync_interval_minutes * 60
-        logger.info("Démarrage en mode sans interface (intervalle %d min).", config.sync_interval_minutes)
+        # Mode headless : scan local toutes les 5 min, envoi serveur toutes les N minutes.
+        detection_interval_sec = 5 * 60
+        upload_interval_sec = config.sync_interval_minutes * 60
+        next_detection = time.monotonic() + 10.0
+        next_upload = next_detection
+        logger.info(
+            "Mode sans interface : détection toutes les 5 min ; envoi toutes les %d min.",
+            config.sync_interval_minutes,
+        )
         while True:
-            try:
-                engine.run_sync_cycle()
-            except Exception as exc:
-                logger.error("Erreur lors du cycle headless : %s", exc)
-            time.sleep(interval_sec)
+            now = time.monotonic()
+            if now >= next_detection:
+                upload_due = now >= next_upload
+                try:
+                    engine.run_sync_cycle(upload_to_server=upload_due)
+                except Exception as exc:
+                    logger.error("Erreur lors de la détection headless : %s", exc)
+                next_detection = time.monotonic() + detection_interval_sec
+                if upload_due:
+                    next_upload = time.monotonic() + upload_interval_sec
+            time.sleep(1.0)
     finally:
         outlook.release()
         db.close()

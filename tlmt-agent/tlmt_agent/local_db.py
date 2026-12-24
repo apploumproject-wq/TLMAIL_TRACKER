@@ -337,6 +337,23 @@ class LocalDatabase:
         folders = json.loads(row["monitored_folders_json"] or "[]")
         return bool(row["monitoring_enabled"]), [str(p) for p in folders]
 
+    def get_cached_mailbox_config_details(self, mailbox_email: str) -> Optional[tuple[bool, list[str], list[str]]]:
+        """Retourne la configuration de surveillance locale, y compris les exclusions."""
+        row = self._conn.execute(
+            "SELECT monitoring_enabled, monitored_folders_json, excluded_folders_json "
+            "FROM mailboxes WHERE smtp_address = ?",
+            (mailbox_email.strip().lower(),),
+        ).fetchone()
+        if not row:
+            return None
+        monitored = json.loads(row["monitored_folders_json"] or "[]")
+        excluded = json.loads(row["excluded_folders_json"] or "[]")
+        return (
+            bool(row["monitoring_enabled"]),
+            [str(p) for p in monitored],
+            [str(p) for p in excluded],
+        )
+
     def mark_baseline_completed(self, mailbox_email: str, synced_at: str) -> None:
         self._conn.execute(
             """
