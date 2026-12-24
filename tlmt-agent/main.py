@@ -57,7 +57,14 @@ def main(argv: list[str] | None = None) -> int:
         config = AgentConfig.load(args.config)
         config.ensure_directories()
         logger = setup_logging(config.log_file)
+        from tlmt_agent.autostart import register_autostart
         from tlmt_agent.gui import run_gui
+
+        try:
+            if register_autostart(args.config):
+                logger.info("Démarrage automatique Windows activé pour la session utilisateur.")
+        except OSError as exc:
+            logger.warning("Impossible d'activer le démarrage automatique Windows : %s", exc)
 
         run_gui(args.config, logger)
         return 0
