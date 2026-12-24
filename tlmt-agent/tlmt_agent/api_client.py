@@ -203,11 +203,14 @@ class TLMailApiClient:
         return body
 
     def send_sync(self, token: str, sync_payload: dict) -> tuple[int, dict]:
+        # Les écritures D1 peuvent prendre plus longtemps que les lectures de statut.
+        # Un délai dédié évite de déclarer hors ligne un serveur simplement lent.
         return self._request_json(
             "POST",
             "/api/agent/sync",
             token=token,
             payload=sync_payload,
+            timeout_seconds=max(self.timeout_seconds, 90),
         )
 
     def get_status(self, token: str) -> dict:

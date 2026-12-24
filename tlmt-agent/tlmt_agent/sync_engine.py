@@ -256,9 +256,35 @@ class SyncEngine:
                                 [{**mailbox, "folders": folder_chunk}],
                             )
                 else:
-                    status_code, _ = self.api.send_sync(active_token, payload)
-                    if status_code not in (200, 202):
-                        raise ApiError(f"Statut inattendu HTTP {status_code}", status_code=status_code, transient=True)
+                    # Fractionne aussi les lots déjà présents dans SQLite (notamment
+                    # le backfill initial), pas seulement les nouveaux lots créés.
+                    # Chaque sous-lot possède une clé stable : en cas de timeout après
+                    # un ACK partiel, les répétitions sont dédupliquées côté serveur.
+                    message_fields = (
+                        "newMessages",
+                        "movedMessages",
+                        "presentMessages",
+                        "missingMessages",
+                    )
+                    chunks = {
+                        field: _chunk_list(payload.get(field, []), 50)
+                        for field in message_fields
+                    }
+                    part_count = max(1, *(len(parts) for parts in chunks.values()))
+                    for part_index in range(part_count):
+                        part_payload = dict(payload)
+                        part_payload["idempotencyKey"] = f"{idem_key}-part-{part_index + 1}"
+                        for field, parts in chunks.items():
+                            part_payload[field] = parts[part_index] if part_index < len(parts) else []
+                        if part_index:
+                            part_payload["folders"] = []
+                        status_code, _ = self.api.send_sync(active_token, part_payload)
+                        if status_code not in (200, 202):
+                            raise ApiError(
+                                f"Statut inattendu HTTP {status_code}",
+                                status_code=status_code,
+                                transient=True,
+                            )
                 self.db.mark_batch_acknowledged(idem_key)
                 sent_ok += 1
                 self.snapshot.server_status = "Connecté (authentifié)"
