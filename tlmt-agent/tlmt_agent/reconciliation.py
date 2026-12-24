@@ -163,6 +163,14 @@ def reconcile_mailbox_scan(
                 new_messages.append(_build_api_item(msg, folder_path=msg.folder_path))
             continue
 
+        # Le message avait disparu d'un scan complet précédent. Son ancien dossier
+        # n'est plus une source fiable : il a pu traverser des dossiers non surveillés.
+        # On actualise sa présence sans inventer un déplacement direct.
+        if not bool(match.get("is_present_last_scan", 1)):
+            present_messages.append(_build_api_item(msg, folder_path=msg.folder_path))
+            already_known_count += 1
+            continue
+
         prev_folder = (match.get("current_folder_path") or "").strip()
         if prev_folder and prev_folder.lower() != msg.folder_path.strip().lower():
             # Déplacement confirmé : NE PAS ajouter dans new_messages
