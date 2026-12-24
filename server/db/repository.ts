@@ -1818,9 +1818,29 @@ export class TrackingRepository {
         c.name AS company_name,
         m.email AS mailbox_email,
         a.display_name AS agent_name,
-        tm.received_at AS received_at,
-        tm.sender_email AS sender_email,
-        tm.subject AS subject
+        COALESCE(tm.received_at, (
+          SELECT fallback.received_at FROM tracked_messages fallback
+          WHERE fallback.mailbox_id = e.mailbox_id
+            AND e.internet_message_id IS NOT NULL
+            AND fallback.internet_message_id = e.internet_message_id
+          ORDER BY fallback.first_seen_at DESC LIMIT 1
+        )) AS received_at,
+        COALESCE(NULLIF(tm.sender_email, ''), (
+          SELECT fallback.sender_email FROM tracked_messages fallback
+          WHERE fallback.mailbox_id = e.mailbox_id
+            AND e.internet_message_id IS NOT NULL
+            AND fallback.internet_message_id = e.internet_message_id
+            AND fallback.sender_email IS NOT NULL AND fallback.sender_email != ''
+          ORDER BY fallback.first_seen_at DESC LIMIT 1
+        )) AS sender_email,
+        COALESCE(NULLIF(tm.subject, ''), (
+          SELECT fallback.subject FROM tracked_messages fallback
+          WHERE fallback.mailbox_id = e.mailbox_id
+            AND e.internet_message_id IS NOT NULL
+            AND fallback.internet_message_id = e.internet_message_id
+            AND fallback.subject IS NOT NULL AND fallback.subject != ''
+          ORDER BY fallback.first_seen_at DESC LIMIT 1
+        )) AS subject
       FROM events e
       LEFT JOIN companies c ON c.id = e.company_id
       LEFT JOIN mailboxes m ON m.id = e.mailbox_id

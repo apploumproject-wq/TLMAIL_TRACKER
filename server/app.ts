@@ -100,11 +100,38 @@ function parseEventType(value: unknown): EventType | undefined {
     : undefined;
 }
 
+const SESSION_COOKIE_NAME = 'tlmt_session';
+const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
+
 function extractBearerToken(req: Request): string | null {
   const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) return null;
-  const token = header.slice('Bearer '.length).trim();
-  return token.length > 0 ? token : null;
+  if (header?.startsWith('Bearer ')) {
+    const token = header.slice('Bearer '.length).trim();
+    if (token) return token;
+  }
+
+  // The HttpOnly cookie keeps browser sessions alive across F5/reloads.
+  // Bearer authentication remains supported for the Windows agent and API clients.
+  const cookieHeader = req.headers.cookie ?? '';
+  for (const part of cookieHeader.split(';')) {
+    const separator = part.indexOf('=');
+    if (separator < 0 || part.slice(0, separator).trim() !== SESSION_COOKIE_NAME) continue;
+    const value = part.slice(separator + 1).trim();
+    try {
+      return decodeURIComponent(value) || null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string | null): void {
+  const secure = req.secure ? '; Secure' : '';
+  const value = token
+    ? `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax${secure}`
+    : `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`;
+  res.setHeader('Set-Cookie', value);
 }
 
 async function requireUser(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
@@ -400,6 +427,7 @@ app.post('/api/auth/setup', async (req, res) => {
     res.status(409).json({ error: 'Le compte administrateur initial est déjà configuré.' });
     return;
   }
+  setSessionCookie(req, res, created.session.token);
   res.status(201).json({
     token: created.session.token,
     expiresAt: created.session.expiresAt,
@@ -429,6 +457,7 @@ app.post('/api/auth/login', async (req, res) => {
     return;
   }
   const session = await repo.createSession(existing.id);
+  setSessionCookie(req, res, session.token);
   res.json({
     token: session.token,
     expiresAt: session.expiresAt,
@@ -447,6 +476,7 @@ app.post('/api/auth/logout', requireUser, async (req: AuthedRequest, res) => {
   if (req.sessionToken) {
     await repo.revokeSession(req.sessionToken);
   }
+  setSessionCookie(req, res, null);
   res.json({ ok: true });
 });
 
