@@ -337,15 +337,15 @@ export function HistoryView({ origin }: HistoryViewProps) {
               </div>
               <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
                 <div className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold">Emplacement actuel</div>
-                {msg.currentFolderIsMonitored && msg.currentFolderPath ? (
+                {msg.isPresent && msg.currentFolderIsMonitored && msg.currentFolderPath ? (
                   <>
                     <div className="mt-1 text-sm font-semibold text-slate-900 break-words">{msg.currentFolderPath}</div>
                     <div className="mt-1 text-[11px] text-slate-500">Dernier dossier observé dans le périmètre surveillé.</div>
                   </>
                 ) : (
                   <>
-                    <div className="mt-1 text-sm font-semibold text-amber-700">Unknown — hors périmètre surveillé</div>
-                    <div className="mt-1 text-[11px] text-slate-500">L’emplacement actuel ne peut pas être confirmé. Le parcours enregistré ci-dessus est conservé.</div>
+                    <div className="mt-1 text-sm font-semibold text-amber-700">{msg.isPresent ? 'Unknown — hors périmètre surveillé' : 'Unknown — non retrouvé dans les dossiers surveillés'}</div>
+                    <div className="mt-1 text-[11px] text-slate-500">{msg.isPresent ? 'L’emplacement actuel ne peut pas être confirmé. Le parcours enregistré ci-dessus est conservé.' : `Absent de la dernière observation complète. Dernière observation : ${formatDateTime(msg.lastSeenAt)}. Aucun déplacement n’est supposé ; le parcours enregistré est conservé.`}</div>
                   </>
                 )}
               </div>
