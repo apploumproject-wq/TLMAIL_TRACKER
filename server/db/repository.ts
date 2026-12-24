@@ -1423,8 +1423,8 @@ export class TrackingRepository {
         await this.db.run(
           `INSERT INTO tracked_messages (
             id, mailbox_id, internet_message_id, entry_id, fingerprint, current_folder_id,
-            received_at, first_seen_at, last_moved_at, last_seen_at, is_present, data_origin
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 1, ?)`,
+            received_at, sender_email, subject, first_seen_at, last_moved_at, last_seen_at, is_present, data_origin
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 1, ?)`,
           [
             msgId,
             mailbox.id,
