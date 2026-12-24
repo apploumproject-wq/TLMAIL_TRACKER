@@ -290,7 +290,7 @@ class TestTLMTAgentUnit(unittest.TestCase):
             ]
         )
         cfg = ServerConfig(
-            server_time="2026-12-22T14:00:00Z",
+            server_time="2026-12-22T09:30:00Z",
             mailboxes=[
                 ServerMailboxConfig(
                     email="avrplomberie@avrplomberie.fr",
@@ -485,7 +485,7 @@ class TestTLMTAgentUnit(unittest.TestCase):
             [FakeMessage("<m1@avr>", "SK1", "E1", "2026-12-22T09:00:00Z", "Boîte de réception")]
         )
         cfg = ServerConfig(
-            server_time="2026-12-22T14:00:00Z",
+            server_time="2026-12-22T10:00:00Z",
             mailboxes=[
                 ServerMailboxConfig(
                     email="avrplomberie@avrplomberie.fr",
