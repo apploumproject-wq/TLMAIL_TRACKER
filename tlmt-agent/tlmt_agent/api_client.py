@@ -86,6 +86,7 @@ class TLMailApiClient:
         token: Optional[str] = None,
         payload: Optional[dict] = None,
         extra_headers: Optional[dict[str, str]] = None,
+        timeout_seconds: Optional[int] = None,
     ) -> tuple[int, dict]:
         url = f"{self.server_url}{path}"
         headers: dict[str, str] = {
@@ -109,7 +110,7 @@ class TLMailApiClient:
         try:
             with urllib.request.urlopen(
                 req,
-                timeout=self.timeout_seconds,
+                timeout=timeout_seconds or self.timeout_seconds,
                 context=self._ssl_ctx if url.startswith("https://") else None,
             ) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
@@ -197,6 +198,7 @@ class TLMailApiClient:
             "/api/agent/discovery",
             token=token,
             payload={"mailboxes": mailboxes_payload},
+            timeout_seconds=max(self.timeout_seconds, 60),
         )
         return body
 
