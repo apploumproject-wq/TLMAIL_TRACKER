@@ -14,7 +14,7 @@ interface HistoryViewProps {
 }
 
 export function HistoryView({ origin }: HistoryViewProps) {
-  const [tab, setTab] = useState<'events' | 'journeys'>('events');
+  const [tab, setTab] = useState<'events' | 'journeys'>('journeys');
   const [events, setEvents] = useState<EmailEvent[]>([]);
   const [messages, setMessages] = useState<TrackedMessage[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -127,15 +127,6 @@ export function HistoryView({ origin }: HistoryViewProps) {
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200">
             <button
               type="button"
-              onClick={() => setTab('events')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                tab === 'events' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Journal des événements ({events.length})
-            </button>
-            <button
-              type="button"
               onClick={() => setTab('journeys')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                 tab === 'journeys' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
@@ -143,13 +134,22 @@ export function HistoryView({ origin }: HistoryViewProps) {
             >
               Parcours des messages ({messages.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setTab('events')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                tab === 'events' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Journal des événements ({events.length})
+            </button>
           </div>
 
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Rechercher dossier, expéditeur, objet ou Message-ID..."
+            placeholder="Rechercher dans les parcours : expéditeur, objet, dossier, Message-ID..."
             className="h-9 px-3 text-sm bg-white border border-slate-300 rounded-lg w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </div>
@@ -284,7 +284,7 @@ export function HistoryView({ origin }: HistoryViewProps) {
         )
       ) : messages.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
-          Aucun message suivi dans les dossiers surveillés.
+          Aucun parcours de message ne correspond aux critères sélectionnés.
         </div>
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-200">
@@ -310,17 +310,12 @@ export function HistoryView({ origin }: HistoryViewProps) {
                 <div>Dernier déplacement : {formatDateTime(msg.lastMovedAt)}</div>
                 <div>Dernière observation : {formatDateTime(msg.lastSeenAt)}</div>
               </div>
-              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
-                <div className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold">Dernière position connue</div>
-                <div className="mt-1 text-sm font-semibold text-slate-900 break-words">{msg.currentFolderPath}</div>
-                <div className="mt-1 text-[11px] text-slate-500">Dossier dans lequel le message a été observé pour la dernière fois.</div>
-              </div>
               <div className="mt-4">
-                <div className="text-xs font-semibold text-slate-700 mb-2">Chronologie du message</div>
+                <div className="text-xs font-semibold text-slate-700 mb-2">Chemin parcouru par le message</div>
                 <ol className="relative ml-2 border-l border-slate-200 pl-4 space-y-3">
                   <li className="relative">
                     <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-blue-600 ring-4 ring-white" />
-                    <div className="text-xs font-medium text-slate-900">Message observé dans {msg.movements[0]?.fromFolderPath || msg.currentFolderPath}</div>
+                    <div className="text-xs font-medium text-slate-900">Message observé dans {msg.movements[0]?.fromFolderPath || msg.currentFolderPath || 'Position initiale non connue'}</div>
                     <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
                       Réception Outlook : {formatDateTime(msg.receivedAt)} · Première observation : {formatDateTime(msg.firstSeenAt)}
                     </div>
@@ -339,6 +334,20 @@ export function HistoryView({ origin }: HistoryViewProps) {
                     </li>
                   ))}
                 </ol>
+              </div>
+              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+                <div className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold">Emplacement actuel</div>
+                {msg.currentFolderIsMonitored && msg.currentFolderPath ? (
+                  <>
+                    <div className="mt-1 text-sm font-semibold text-slate-900 break-words">{msg.currentFolderPath}</div>
+                    <div className="mt-1 text-[11px] text-slate-500">Dernier dossier observé dans le périmètre surveillé.</div>
+                  </>
+                ) : (
+                  <>
+                    <div className="mt-1 text-sm font-semibold text-amber-700">Unknown — hors périmètre surveillé</div>
+                    <div className="mt-1 text-[11px] text-slate-500">L’emplacement actuel ne peut pas être confirmé. Le parcours enregistré ci-dessus est conservé.</div>
+                  </>
+                )}
               </div>
             </div>
           ))}
