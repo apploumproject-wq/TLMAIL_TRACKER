@@ -180,6 +180,8 @@ async function run() {
         fingerprint: 'fp-001',
         folderPath: 'Boîte de réception',
         receivedAt: t1,
+        senderEmail: 'client@exemple.fr',
+        subject: 'Demande de devis - test metadata',
       },
       {
         internetMessageId: '<msg-002@client.fr>',
@@ -274,6 +276,8 @@ async function run() {
   const journeys = await repo.listMessagesWithJourneys('real', { mailboxId: mbMain.id });
   const msg1 = journeys.find((j) => j.internetMessageId === '<msg-001@client.fr>')!;
   assert.equal(msg1.moveCount, 2);
+  assert.equal(msg1.senderEmail, 'client@exemple.fr', 'L’adresse expéditeur doit être persistée pour un nouveau message');
+  assert.equal(msg1.subject, 'Demande de devis - test metadata', 'L’objet doit être persisté pour un nouveau message');
   assert.equal(msg1.movements[0].toFolderPath, 'Boîte de réception/01 - Demandes à saisir');
   assert.equal(msg1.movements[1].toFolderPath, 'Boîte de réception/03 - Demandes traitées');
   console.log('[OK] 6. Sync idempotente, anti-doublon mouvements et parcours complet vérifiés');
