@@ -43,6 +43,8 @@ export interface SyncMessageInput {
   fingerprint?: string | null;
   folderPath: string;
   receivedAt?: string | null;
+  senderEmail?: string | null;
+  subject?: string | null;
 }
 
 export interface SyncExplicitMoveInput {
@@ -53,6 +55,8 @@ export interface SyncExplicitMoveInput {
   toFolderPath: string;
   movedAt?: string | null;
   receivedAt?: string | null;
+  senderEmail?: string | null;
+  subject?: string | null;
 }
 
 export interface SyncPayloadInput {
@@ -1165,6 +1169,8 @@ export class TrackingRepository {
         entryId?: string | null;
         fingerprint?: string | null;
         receivedAt?: string | null;
+        senderEmail?: string | null;
+        subject?: string | null;
       }): Promise<{ id: string; currentFolderId: string; method: ReconciliationMethod } | null> => {
         if (msg.internetMessageId?.trim()) {
           const byInet = await this.db.get<{ id: string; current_folder_id: string }>(
@@ -1216,6 +1222,8 @@ export class TrackingRepository {
         method: ReconciliationMethod,
         inetId: string | null,
         entryId: string | null,
+        senderEmail: string | null,
+        subject: string | null,
       ) => {
         if (fromFolderId && fromFolderId === toFolder.id) return false;
 
@@ -1236,11 +1244,16 @@ export class TrackingRepository {
         if (!alreadyInTarget) {
           await this.db.run(
             `UPDATE tracked_messages
-             SET current_folder_id = ?, last_moved_at = ?, last_seen_at = ?, entry_id = COALESCE(?, entry_id)
+             SET current_folder_id = ?, last_moved_at = ?, last_seen_at = ?, entry_id = COALESCE(?, entry_id),
+                 sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject)
              WHERE id = ?`,
-            [toFolder.id, movedAt, syncedAt, entryId, messageId],
+            [toFolder.id, movedAt, syncedAt, entryId, senderEmail, subject, messageId],
           );
         } else {
+          await this.db.run(
+            `UPDATE tracked_messages SET sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject) WHERE id = ?`,
+            [senderEmail, subject, messageId],
+          );
           // Si le message a été créé directement dans le dossier cible juste avant (cas d'un explicit_move initial),
           // on autorise l'enregistrement du mouvement initial uniquement s'il n'a encore aucun mouvement enregistré.
           const anyMove = await this.db.get<{ cnt: number }>(
@@ -1318,6 +1331,8 @@ export class TrackingRepository {
             'explicit_move',
             mv.internetMessageId?.trim() || null,
             mv.entryId?.trim() || null,
+            mv.senderEmail?.trim() || null,
+            mv.subject?.trim() || null,
           );
         } else {
           // Crée le message et enregistre le déplacement explicitement confirmé par Outlook
@@ -1328,8 +1343,8 @@ export class TrackingRepository {
           await this.db.run(
             `INSERT INTO tracked_messages (
               id, mailbox_id, internet_message_id, entry_id, fingerprint, current_folder_id,
-              received_at, first_seen_at, last_moved_at, last_seen_at, is_present, data_origin
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+              received_at, sender_email, subject, first_seen_at, last_moved_at, last_seen_at, is_present, data_origin
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
             [
               msgId,
               mailbox.id,
@@ -1338,6 +1353,8 @@ export class TrackingRepository {
               mv.fingerprint?.trim() || null,
               toFolder.id,
               receivedIso,
+              mv.senderEmail?.trim() || null,
+              mv.subject?.trim() || null,
               movedAt,
               movedAt,
               syncedAt,
@@ -1353,6 +1370,8 @@ export class TrackingRepository {
             'explicit_move',
             mv.internetMessageId?.trim() || null,
             mv.entryId?.trim() || null,
+            mv.senderEmail?.trim() || null,
+            mv.subject?.trim() || null,
           );
         }
       }
@@ -1381,11 +1400,15 @@ export class TrackingRepository {
               match.method,
               msg.internetMessageId?.trim() || null,
               msg.entryId?.trim() || null,
+              msg.senderEmail?.trim() || null,
+              msg.subject?.trim() || null,
             );
           } else {
-            await this.db.run(`UPDATE tracked_messages SET last_seen_at = ?, entry_id = COALESCE(?, entry_id) WHERE id = ?`, [
+            await this.db.run(`UPDATE tracked_messages SET last_seen_at = ?, entry_id = COALESCE(?, entry_id), sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject) WHERE id = ?`, [
               syncedAt,
               msg.entryId?.trim() || null,
+              msg.senderEmail?.trim() || null,
+              msg.subject?.trim() || null,
               match.id,
             ]);
           }
@@ -1410,6 +1433,8 @@ export class TrackingRepository {
             msg.fingerprint?.trim() || null,
             targetFolder.id,
             receivedIso,
+            msg.senderEmail?.trim() || null,
+            msg.subject?.trim() || null,
             syncedAt,
             syncedAt,
             agent.dataOrigin,
@@ -1582,6 +1607,8 @@ export class TrackingRepository {
       current_folder_id: string;
       current_folder_path: string;
       received_at: string | null;
+      sender_email: string | null;
+      subject: string | null;
       first_seen_at: string;
       last_moved_at: string | null;
       last_seen_at: string;
@@ -1653,6 +1680,8 @@ export class TrackingRepository {
         currentFolderId: r.current_folder_id,
         currentFolderPath: r.current_folder_path,
         receivedAt: r.received_at,
+        senderEmail: r.sender_email,
+        subject: r.subject,
         firstSeenAt: r.first_seen_at,
         lastMovedAt: r.last_moved_at,
         lastSeenAt: r.last_seen_at,
