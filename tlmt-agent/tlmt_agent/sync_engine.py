@@ -283,14 +283,15 @@ class SyncEngine:
     # ------------------------------------------------------------------
     # Cycle complet de synchronisation
     # ------------------------------------------------------------------
-    def _enqueue_plan_batches(self, mailbox_email: str, synced_at: str, plan_folders: list[dict], new_msgs: list[dict], moved_msgs: list[dict], present_msgs: list[dict]) -> int:
+    def _enqueue_plan_batches(self, mailbox_email: str, synced_at: str, plan_folders: list[dict], new_msgs: list[dict], moved_msgs: list[dict], present_msgs: list[dict], missing_msgs: list[dict]) -> int:
         max_items = self.config.max_items_per_sync_batch
         batches_created = 0
 
         new_chunks = _chunk_list(new_msgs, max_items)
         move_chunks = _chunk_list(moved_msgs, max_items)
         present_chunks = _chunk_list(present_msgs, max_items)
-        total_chunks = max(1, len(new_chunks), len(move_chunks), len(present_chunks))
+        missing_chunks = _chunk_list(missing_msgs, max_items)
+        total_chunks = max(1, len(new_chunks), len(move_chunks), len(present_chunks), len(missing_chunks))
 
         for idx in range(total_chunks):
             chunk_seed = (
@@ -306,6 +307,7 @@ class SyncEngine:
                 "newMessages": new_chunks[idx] if idx < len(new_chunks) else [],
                 "movedMessages": move_chunks[idx] if idx < len(move_chunks) else [],
                 "presentMessages": present_chunks[idx] if idx < len(present_chunks) else [],
+                "missingMessages": missing_chunks[idx] if idx < len(missing_chunks) else [],
             }
             self.db.enqueue_batch(idem_key, "sync", payload, mailbox_email=mailbox_email)
             batches_created += 1
@@ -434,6 +436,7 @@ class SyncEngine:
                     new_msgs=plan.new_messages,
                     moved_msgs=plan.moved_messages,
                     present_msgs=plan.present_messages,
+                    missing_msgs=plan.missing_messages,
                 )
                 self.db.apply_message_observations(email, plan.updated_observations, synced_at)
                 if is_baseline:
