@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-RUN_KEY = r"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE_NAME = "TLMT Windows Agent"
 
 
