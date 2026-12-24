@@ -1577,10 +1577,10 @@ export class TrackingRepository {
   // ---------------------------------------------------------------------------
   async listMessagesWithJourneys(
     origin: DataOrigin,
-    filters: { companyId?: string; mailboxId?: string; folderId?: string; limit?: number } = {},
+    filters: { companyId?: string; mailboxId?: string; folderId?: string; search?: string; periodDays?: number; limit?: number } = {},
   ): Promise<TrackedMessage[]> {
     const params: SqlParam[] = [origin];
-    let where = 'WHERE tm.data_origin = ? AND f.is_monitored = 1';
+    let where = 'WHERE tm.data_origin = ?';
     if (filters.companyId) {
       where += ' AND m.company_id = ?';
       params.push(filters.companyId);
@@ -1592,6 +1592,27 @@ export class TrackingRepository {
     if (filters.folderId) {
       where += ' AND tm.current_folder_id = ?';
       params.push(filters.folderId);
+    }
+    if (filters.periodDays && filters.periodDays > 0) {
+      const cutoff = new Date(Date.now() - filters.periodDays * 86_400_000).toISOString();
+      where += ' AND COALESCE(tm.received_at, tm.first_seen_at) >= ?';
+      params.push(cutoff);
+    }
+    if (filters.search?.trim()) {
+      const pattern = `%${filters.search.trim().toLowerCase()}%`;
+      where += ` AND (
+        LOWER(COALESCE(tm.sender_email, '')) LIKE ? OR
+        LOWER(COALESCE(tm.subject, '')) LIKE ? OR
+        LOWER(COALESCE(tm.internet_message_id, '')) LIKE ? OR
+        LOWER(COALESCE(tm.entry_id, '')) LIKE ? OR
+        LOWER(COALESCE(f.full_path, '')) LIKE ? OR
+        EXISTS (
+          SELECT 1 FROM message_movements mm
+          WHERE mm.message_id = tm.id
+            AND (LOWER(COALESCE(mm.from_folder_path, '')) LIKE ? OR LOWER(mm.to_folder_path) LIKE ?)
+        )
+      )`;
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern);
     }
     params.push(Math.min(Math.max(filters.limit ?? 30, 1), 200));
 
@@ -1722,8 +1743,8 @@ export class TrackingRepository {
     }
     if (filter.search?.trim()) {
       const pattern = `%${filter.search.trim().toLowerCase()}%`;
-      where += ' AND (LOWER(e.summary) LIKE ? OR LOWER(COALESCE(e.internet_message_id, \'\')) LIKE ? OR LOWER(COALESCE(e.to_folder_path, \'\')) LIKE ?)';
-      params.push(pattern, pattern, pattern);
+      where += ' AND (LOWER(e.summary) LIKE ? OR LOWER(COALESCE(e.internet_message_id, \'\')) LIKE ? OR LOWER(COALESCE(e.to_folder_path, \'\')) LIKE ? OR LOWER(COALESCE(tm.sender_email, \'\')) LIKE ? OR LOWER(COALESCE(tm.subject, \'\')) LIKE ?)';
+      params.push(pattern, pattern, pattern, pattern, pattern);
     }
 
     const limit = Math.min(Math.max(filter.limit ?? 100, 1), 1000);
@@ -1740,6 +1761,9 @@ export class TrackingRepository {
       agent_name: string | null;
       message_id: string | null;
       internet_message_id: string | null;
+      received_at: string | null;
+      sender_email: string | null;
+      subject: string | null;
       from_folder_path: string | null;
       to_folder_path: string | null;
       reconciliation_method: ReconciliationMethod | null;
@@ -1751,11 +1775,15 @@ export class TrackingRepository {
         e.*,
         c.name AS company_name,
         m.email AS mailbox_email,
-        a.display_name AS agent_name
+        a.display_name AS agent_name,
+        tm.received_at AS received_at,
+        tm.sender_email AS sender_email,
+        tm.subject AS subject
       FROM events e
       LEFT JOIN companies c ON c.id = e.company_id
       LEFT JOIN mailboxes m ON m.id = e.mailbox_id
       LEFT JOIN agents a ON a.id = e.agent_id
+      LEFT JOIN tracked_messages tm ON tm.id = e.message_id
       ${where}
       ORDER BY e.occurred_at DESC
       LIMIT ?`,
@@ -1773,6 +1801,9 @@ export class TrackingRepository {
       agentName: r.agent_name,
       messageId: r.message_id,
       internetMessageId: r.internet_message_id,
+      receivedAt: r.received_at,
+      senderEmail: r.sender_email,
+      subject: r.subject,
       fromFolderPath: r.from_folder_path,
       toFolderPath: r.to_folder_path,
       reconciliationMethod: r.reconciliation_method,
