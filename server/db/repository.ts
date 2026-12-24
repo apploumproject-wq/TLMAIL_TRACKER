@@ -1825,7 +1825,7 @@ export class TrackingRepository {
             AND fallback.internet_message_id = e.internet_message_id
           ORDER BY fallback.first_seen_at DESC LIMIT 1
         )) AS received_at,
-        COALESCE(tm.sender_email, (
+        COALESCE(NULLIF(tm.sender_email, ''), (
           SELECT fallback.sender_email FROM tracked_messages fallback
           WHERE fallback.mailbox_id = e.mailbox_id
             AND e.internet_message_id IS NOT NULL
@@ -1833,7 +1833,7 @@ export class TrackingRepository {
             AND fallback.sender_email IS NOT NULL AND fallback.sender_email != ''
           ORDER BY fallback.first_seen_at DESC LIMIT 1
         )) AS sender_email,
-        COALESCE(tm.subject, (
+        COALESCE(NULLIF(tm.subject, ''), (
           SELECT fallback.subject FROM tracked_messages fallback
           WHERE fallback.mailbox_id = e.mailbox_id
             AND e.internet_message_id IS NOT NULL
