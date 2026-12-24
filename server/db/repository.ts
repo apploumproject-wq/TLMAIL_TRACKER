@@ -1172,25 +1172,25 @@ export class TrackingRepository {
         receivedAt?: string | null;
         senderEmail?: string | null;
         subject?: string | null;
-      }): Promise<{ id: string; currentFolderId: string; method: ReconciliationMethod } | null> => {
+      }): Promise<{ id: string; currentFolderId: string; isPresent: boolean; method: ReconciliationMethod } | null> => {
         if (msg.internetMessageId?.trim()) {
           const byInet = await this.db.get<{ id: string; current_folder_id: string }>(
-            `SELECT id, current_folder_id FROM tracked_messages
+            `SELECT id, current_folder_id, is_present FROM tracked_messages
              WHERE mailbox_id = ? AND internet_message_id = ? LIMIT 1`,
             [mailbox.id, msg.internetMessageId.trim()],
           );
           if (byInet) {
-            return { id: byInet.id, currentFolderId: byInet.current_folder_id, method: 'internet_message_id' };
+            return { id: byInet.id, currentFolderId: byInet.current_folder_id, isPresent: byInet.is_present === 1, method: 'internet_message_id' };
           }
         }
         if (msg.entryId?.trim()) {
           const byEntry = await this.db.get<{ id: string; current_folder_id: string }>(
-            `SELECT id, current_folder_id FROM tracked_messages
+            `SELECT id, current_folder_id, is_present FROM tracked_messages
              WHERE mailbox_id = ? AND entry_id = ? LIMIT 1`,
             [mailbox.id, msg.entryId.trim()],
           );
           if (byEntry) {
-            return { id: byEntry.id, currentFolderId: byEntry.current_folder_id, method: 'entry_id' };
+            return { id: byEntry.id, currentFolderId: byEntry.current_folder_id, isPresent: byEntry.is_present === 1, method: 'entry_id' };
           }
         }
         // Rapprochement prudent par empreinte uniquement si correspondance unique et date valide identique
@@ -1198,7 +1198,7 @@ export class TrackingRepository {
           const parsedReceived = Date.parse(msg.receivedAt);
           if (!Number.isNaN(parsedReceived)) {
             const candidates = await this.db.all<{ id: string; current_folder_id: string }>(
-              `SELECT id, current_folder_id FROM tracked_messages
+              `SELECT id, current_folder_id, is_present FROM tracked_messages
                WHERE mailbox_id = ? AND fingerprint = ? AND received_at = ?`,
               [mailbox.id, msg.fingerprint.trim(), new Date(parsedReceived).toISOString()],
             );
@@ -1206,6 +1206,7 @@ export class TrackingRepository {
               return {
                 id: candidates[0].id,
                 currentFolderId: candidates[0].current_folder_id,
+                isPresent: candidates[0].is_present === 1,
                 method: 'fingerprint',
               };
             }
@@ -1388,6 +1389,26 @@ export class TrackingRepository {
 
         const match = await findMessageMatch(msg);
         if (match) {
+          // Après une absence confirmée, l'ancien dossier n'est plus une source
+          // fiable. On restaure uniquement la position observée, sans mouvement
+          // fictif depuis le dernier dossier connu.
+          if (!match.isPresent) {
+            await this.db.run(
+              `UPDATE tracked_messages
+               SET current_folder_id = ?, last_seen_at = ?, entry_id = COALESCE(?, entry_id),
+                   sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject), is_present = 1
+               WHERE id = ?`,
+              [
+                targetFolder.id,
+                syncedAt,
+                msg.entryId?.trim() || null,
+                msg.senderEmail?.trim() || null,
+                msg.subject?.trim() || null,
+                match.id,
+              ],
+            );
+            continue;
+          }
           if (match.currentFolderId !== targetFolder.id) {
             const oldFolder = await this.db.get<{ full_path: string }>('SELECT full_path FROM folders WHERE id = ?', [
               match.currentFolderId,
