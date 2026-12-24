@@ -17,7 +17,8 @@ from tlmt_agent.autostart import register_autostart
 from tlmt_agent.config import AgentConfig, normalize_server_url
 from tlmt_agent.local_db import LocalDatabase
 from tlmt_agent.logging_setup import redact_secrets
-from tlmt_agent.models import ServerConfig, ServerMailboxConfig
+from tlmt_agent.models import DetectedFolder, ObservedMessageMeta, ServerConfig, ServerMailboxConfig
+from tlmt_agent.reconciliation import reconcile_mailbox_scan
 from tlmt_agent.security import SecretStorageError, protect_secret
 from tlmt_agent.sync_engine import SyncEngine
 
@@ -526,6 +527,60 @@ class TestTLMTAgentUnit(unittest.TestCase):
         self.assertEqual(r_repeat["newMessages"], 0)
         self.assertEqual(r_repeat["movedMessages"], 0)
         self.assertEqual(sum(len(b["newMessages"]) for b in api.sync_batches), 1)
+
+    def test_late_loaded_exchange_history_is_not_counted_as_new(self) -> None:
+        folder = DetectedFolder(
+            mailbox_email="avrplomberie@avrplomberie.fr",
+            external_folder_id="f-inbox",
+            parent_folder_id=None,
+            name="Boîte de réception",
+            full_path="Boîte de réception",
+            current_message_count=0,
+        )
+        historical = ObservedMessageMeta(
+            mailbox_email="avrplomberie@avrplomberie.fr",
+            folder_path="Boîte de réception",
+            entry_id="E-HIST",
+            store_id="store-avr-main",
+            pr_search_key="SK-HIST",
+            internet_message_id="<historical@avr>",
+            received_at="2026-12-20T09:00:00Z",
+            fingerprint="fp-historical",
+        )
+        plan = reconcile_mailbox_scan(
+            mailbox_email="avrplomberie@avrplomberie.fr",
+            monitored_folders=[folder],
+            previous_rows=[],
+            current_messages=[historical],
+            detected_at="2026-12-24T10:00:00Z",
+            is_initial_baseline=False,
+            baseline_at="2026-12-22T10:00:00Z",
+        )
+        self.assertEqual(plan.new_messages, [])
+        self.assertEqual(len(plan.present_messages), 1)
+        self.assertEqual(plan.present_messages[0]["internetMessageId"], "<historical@avr>")
+
+        recent = ObservedMessageMeta(
+            mailbox_email="avrplomberie@avrplomberie.fr",
+            folder_path="Boîte de réception",
+            entry_id="E-NEW",
+            store_id="store-avr-main",
+            pr_search_key="SK-NEW",
+            internet_message_id="<new@avr>",
+            received_at="2026-12-23T09:00:00Z",
+            fingerprint="fp-new",
+        )
+        recent_plan = reconcile_mailbox_scan(
+            mailbox_email="avrplomberie@avrplomberie.fr",
+            monitored_folders=[folder],
+            previous_rows=[],
+            current_messages=[recent],
+            detected_at="2026-12-24T10:00:00Z",
+            is_initial_baseline=False,
+            baseline_at="2026-12-22T10:00:00Z",
+        )
+        self.assertEqual(len(recent_plan.new_messages), 1)
+        self.assertEqual(recent_plan.present_messages, [])
 
     def test_security_guards(self) -> None:
         # 1. HTTPS obligatoire hors localhost
