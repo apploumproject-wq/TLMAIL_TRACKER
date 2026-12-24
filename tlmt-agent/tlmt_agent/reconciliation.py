@@ -178,6 +178,29 @@ def reconcile_mailbox_scan(
         else:
             already_known_count += 1
 
+    # Une disparition d'un message précédemment observé n'est pas un déplacement.
+    # On la transmet comme perte d'observation uniquement après un scan complet.
+    missing_messages: list[dict] = []
+    if not is_initial_baseline:
+        for row in previous_rows:
+            row_id = int(row.get("id") or 0)
+            if row_id in used_prev_ids or not bool(row.get("is_present_last_scan", 1)):
+                continue
+            missing: dict = {}
+            inet_id = _safe_id(row.get("internet_message_id"), 400)
+            entry_id = _safe_id(row.get("entry_id"), 400)
+            fingerprint = _safe_id(row.get("fingerprint"), 128)
+            if inet_id:
+                missing["internetMessageId"] = inet_id
+            if entry_id:
+                missing["entryId"] = entry_id
+            if fingerprint:
+                missing["fingerprint"] = fingerprint
+            if row.get("received_at"):
+                missing["receivedAt"] = str(row["received_at"])[:80]
+            if missing:
+                missing_messages.append(missing)
+
     monitored_folder_payload = [
         {
             "fullPath": f.full_path[:600],
@@ -196,6 +219,7 @@ def reconcile_mailbox_scan(
         new_messages=new_messages,
         moved_messages=moved_messages,
         present_messages=present_messages,
+        missing_messages=missing_messages,
         updated_observations=current_messages,
         examined_count=len(current_messages),
         already_known_count=already_known_count,
