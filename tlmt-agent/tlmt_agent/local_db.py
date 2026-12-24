@@ -114,7 +114,8 @@ class LocalDatabase:
 
             CREATE TABLE IF NOT EXISTS metadata_backfill_state (
                 mailbox_email TEXT PRIMARY KEY,
-                completed_at TEXT NOT NULL
+                completed_at TEXT NOT NULL,
+                version INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS pending_batches (
@@ -142,6 +143,9 @@ class LocalDatabase:
             self._conn.execute("ALTER TABLE observed_messages ADD COLUMN sender_email TEXT")
         if "subject" not in observed_columns:
             self._conn.execute("ALTER TABLE observed_messages ADD COLUMN subject TEXT")
+        backfill_columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(metadata_backfill_state)")}
+        if "version" not in backfill_columns:
+            self._conn.execute("ALTER TABLE metadata_backfill_state ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
         self._conn.commit()
 
     # ------------------------------------------------------------------
@@ -359,21 +363,25 @@ class LocalDatabase:
             [str(p) for p in excluded],
         )
 
-    def is_metadata_backfill_completed(self, mailbox_email: str) -> bool:
+    def is_metadata_backfill_completed(self, mailbox_email: str, version: int = 2) -> bool:
         row = self._conn.execute(
-            "SELECT 1 FROM metadata_backfill_state WHERE mailbox_email = ?",
+            "SELECT version FROM metadata_backfill_state WHERE mailbox_email = ?",
             (mailbox_email.strip().lower(),),
         ).fetchone()
-        return row is not None
+        return bool(row and int(row["version"] or 1) >= version)
 
-    def mark_metadata_backfill_completed(self, mailbox_email: str, completed_at: str) -> None:
+    def mark_metadata_backfill_completed(
+        self, mailbox_email: str, completed_at: str, version: int = 2
+    ) -> None:
         self._conn.execute(
             """
-            INSERT INTO metadata_backfill_state (mailbox_email, completed_at)
-            VALUES (?, ?)
-            ON CONFLICT(mailbox_email) DO UPDATE SET completed_at = excluded.completed_at
+            INSERT INTO metadata_backfill_state (mailbox_email, completed_at, version)
+            VALUES (?, ?, ?)
+            ON CONFLICT(mailbox_email) DO UPDATE SET
+                completed_at = excluded.completed_at,
+                version = MAX(metadata_backfill_state.version, excluded.version)
             """,
-            (mailbox_email.strip().lower(), completed_at),
+            (mailbox_email.strip().lower(), completed_at, version),
         )
         self._conn.commit()
 
