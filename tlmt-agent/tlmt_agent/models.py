@@ -47,9 +47,9 @@ class ObservedMessageMeta:
     pr_search_key: Optional[str]
     internet_message_id: Optional[str]
     received_at: Optional[str]
-    sender_email: Optional[str]
-    subject: Optional[str]
     fingerprint: str
+    sender_email: Optional[str] = None
+    subject: Optional[str] = None
 
 
 @dataclass
