@@ -1577,7 +1577,7 @@ export class TrackingRepository {
   // ---------------------------------------------------------------------------
   async listMessagesWithJourneys(
     origin: DataOrigin,
-    filters: { companyId?: string; mailboxId?: string; folderId?: string; search?: string; limit?: number } = {},
+    filters: { companyId?: string; mailboxId?: string; folderId?: string; search?: string; periodDays?: number; limit?: number } = {},
   ): Promise<TrackedMessage[]> {
     const params: SqlParam[] = [origin];
     let where = 'WHERE tm.data_origin = ?';
@@ -1592,6 +1592,11 @@ export class TrackingRepository {
     if (filters.folderId) {
       where += ' AND tm.current_folder_id = ?';
       params.push(filters.folderId);
+    }
+    if (filters.periodDays && filters.periodDays > 0) {
+      const cutoff = new Date(Date.now() - filters.periodDays * 86_400_000).toISOString();
+      where += ' AND COALESCE(tm.received_at, tm.first_seen_at) >= ?';
+      params.push(cutoff);
     }
     if (filters.search?.trim()) {
       const pattern = `%${filters.search.trim().toLowerCase()}%`;
