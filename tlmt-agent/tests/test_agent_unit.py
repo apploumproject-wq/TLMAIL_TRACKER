@@ -327,7 +327,7 @@ class TestTLMTAgentUnit(unittest.TestCase):
         store.messages[1].folder_path = "Boîte de réception/03 - Demandes traitées"
         store.messages[1].entry_id = "E2-NEW-AFTER-MOVE"
         store.messages.append(
-            FakeMessage("<m3@avr>", "SK3", "E3", "2026-12-22T10:00:00Z", "Boîte de réception")
+            FakeMessage("<m3@avr>", "SK3", "E3", "2026-12-25T10:00:00Z", "Boîte de réception")
         )
         r3 = engine.run_sync_cycle()
         self.assertEqual(r3["messagesExamined"], 3)
@@ -508,7 +508,7 @@ class TestTLMTAgentUnit(unittest.TestCase):
         # Coupure réseau : nouveau message conservé en file SQLite locale
         api.online = False
         store.messages.append(
-            FakeMessage("<m-offline@avr>", "SKO", "EO", "2026-12-22T11:00:00Z", "Boîte de réception")
+            FakeMessage("<m-offline@avr>", "SKO", "EO", "2026-12-25T11:00:00Z", "Boîte de réception")
         )
         r_off = engine.run_sync_cycle()
         self.assertTrue(r_off["offline"])
