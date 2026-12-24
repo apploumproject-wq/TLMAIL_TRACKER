@@ -1577,10 +1577,10 @@ export class TrackingRepository {
   // ---------------------------------------------------------------------------
   async listMessagesWithJourneys(
     origin: DataOrigin,
-    filters: { companyId?: string; mailboxId?: string; folderId?: string; limit?: number } = {},
+    filters: { companyId?: string; mailboxId?: string; folderId?: string; search?: string; limit?: number } = {},
   ): Promise<TrackedMessage[]> {
     const params: SqlParam[] = [origin];
-    let where = 'WHERE tm.data_origin = ? AND f.is_monitored = 1';
+    let where = 'WHERE tm.data_origin = ?';
     if (filters.companyId) {
       where += ' AND m.company_id = ?';
       params.push(filters.companyId);
@@ -1592,6 +1592,22 @@ export class TrackingRepository {
     if (filters.folderId) {
       where += ' AND tm.current_folder_id = ?';
       params.push(filters.folderId);
+    }
+    if (filters.search?.trim()) {
+      const pattern = `%${filters.search.trim().toLowerCase()}%`;
+      where += ` AND (
+        LOWER(COALESCE(tm.sender_email, '')) LIKE ? OR
+        LOWER(COALESCE(tm.subject, '')) LIKE ? OR
+        LOWER(COALESCE(tm.internet_message_id, '')) LIKE ? OR
+        LOWER(COALESCE(tm.entry_id, '')) LIKE ? OR
+        LOWER(COALESCE(f.full_path, '')) LIKE ? OR
+        EXISTS (
+          SELECT 1 FROM message_movements mm
+          WHERE mm.message_id = tm.id
+            AND (LOWER(COALESCE(mm.from_folder_path, '')) LIKE ? OR LOWER(mm.to_folder_path) LIKE ?)
+        )
+      )`;
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern);
     }
     params.push(Math.min(Math.max(filters.limit ?? 30, 1), 200));
 
