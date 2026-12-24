@@ -1,0 +1,33 @@
+name: Validate TLMail Cloudflare application
+
+on:
+  pull_request:
+    branches:
+      - cloudflare-migration
+    paths:
+      - "server/**"
+      - "src/**"
+      - "worker.ts"
+      - "wrangler.toml"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/validate-cloudflare.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: TypeScript validation
+        run: bun run lint
+      - name: Build frontend
+        run: bun run build
