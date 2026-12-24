@@ -369,6 +369,39 @@ class TestTLMTAgentUnit(unittest.TestCase):
         self.assertEqual([len(batch[0]["folders"]) for batch in api.discoveries], [10, 10, 7])
         self.assertEqual(self.db.count_pending_batches(), 0)
 
+    def test_messages_missing_from_all_monitored_folders_are_reported_as_unknown(self) -> None:
+        store = _avr_store([
+            FakeMessage("<gone@avr>", "SK-GONE", "E-GONE", "2026-12-22T10:00:00Z", "Boîte de réception"),
+            FakeMessage("<stay@avr>", "SK-STAY", "E-STAY", "2026-12-22T10:05:00Z", "Boîte de réception"),
+        ])
+        config = ServerConfig(
+            server_time="2026-12-24T10:00:00Z",
+            mailboxes=[
+                ServerMailboxConfig(
+                    email="avrplomberie@avrplomberie.fr",
+                    company_name="AVR PLOMBERIE",
+                    monitoring_enabled=True,
+                    monitored_folders=["Boîte de réception"],
+                    excluded_folders=[],
+                )
+            ],
+        )
+        api = MockApiClient(config)
+        engine = self._make_engine(FakeOutlookBackend([store]), api)
+
+        first = engine.run_sync_cycle()
+        self.assertEqual(first["messagesExamined"], 2)
+        self.assertEqual(api.sync_batches[-1]["missingMessages"], [])
+
+        # Une disparition du périmètre n'est jamais transformée en déplacement inventé.
+        store.messages = [message for message in store.messages if message.internet_message_id != "<gone@avr>"]
+        second = engine.run_sync_cycle()
+        self.assertEqual(second["movedMessages"], 0)
+        missing = api.sync_batches[-1]["missingMessages"]
+        self.assertEqual(len(missing), 1)
+        self.assertEqual(missing[0]["internetMessageId"], "<gone@avr>")
+        self.assertEqual(missing[0]["receivedAt"], "2026-12-22T10:00:00Z")
+
     def test_discovery_queue_keeps_original_batch_when_a_subchunk_fails(self) -> None:
         class FailingDiscoveryApi(MockApiClient):
             def __init__(self, config):
