@@ -1370,6 +1370,8 @@ export class TrackingRepository {
             'explicit_move',
             mv.internetMessageId?.trim() || null,
             mv.entryId?.trim() || null,
+            mv.senderEmail?.trim() || null,
+            mv.subject?.trim() || null,
           );
         }
       }
