@@ -424,6 +424,7 @@ class SyncEngine:
                 previous_rows = self.db.load_observed_messages(email)
                 is_baseline = not self.db.is_baseline_completed(email)
                 baseline_at = None if is_baseline else self.db.get_baseline_completed_at(email)
+                metadata_backfill = not self.db.is_metadata_backfill_completed(email)
                 plan = reconcile_mailbox_scan(
                     mailbox_email=email,
                     monitored_folders=monitored_folders,
@@ -432,6 +433,7 @@ class SyncEngine:
                     detected_at=synced_at,
                     is_initial_baseline=is_baseline,
                     baseline_at=baseline_at,
+                    metadata_backfill=metadata_backfill,
                 )
 
                 # Met en file d'attente AVANT de marquer la baseline comme terminée
@@ -444,6 +446,10 @@ class SyncEngine:
                     present_msgs=plan.present_messages,
                     missing_msgs=plan.missing_messages,
                 )
+                if metadata_backfill:
+                    # Les lots sont persistés localement avant ce marqueur ; ils
+                    # seront renvoyés automatiquement jusqu'à leur ACK serveur.
+                    self.db.mark_metadata_backfill_completed(email, synced_at)
                 self.db.apply_message_observations(email, plan.updated_observations, synced_at)
                 if is_baseline:
                     self.db.mark_baseline_completed(email, synced_at)
