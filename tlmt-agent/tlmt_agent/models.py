@@ -48,6 +48,8 @@ class ObservedMessageMeta:
     internet_message_id: Optional[str]
     received_at: Optional[str]
     fingerprint: str
+    sender_email: Optional[str] = None
+    subject: Optional[str] = None
 
 
 @dataclass
