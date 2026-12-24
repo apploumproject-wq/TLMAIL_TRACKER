@@ -1174,7 +1174,7 @@ export class TrackingRepository {
         subject?: string | null;
       }): Promise<{ id: string; currentFolderId: string; isPresent: boolean; method: ReconciliationMethod } | null> => {
         if (msg.internetMessageId?.trim()) {
-          const byInet = await this.db.get<{ id: string; current_folder_id: string }>(
+          const byInet = await this.db.get<{ id: string; current_folder_id: string; is_present: number }>(
             `SELECT id, current_folder_id, is_present FROM tracked_messages
              WHERE mailbox_id = ? AND internet_message_id = ? LIMIT 1`,
             [mailbox.id, msg.internetMessageId.trim()],
@@ -1184,7 +1184,7 @@ export class TrackingRepository {
           }
         }
         if (msg.entryId?.trim()) {
-          const byEntry = await this.db.get<{ id: string; current_folder_id: string }>(
+          const byEntry = await this.db.get<{ id: string; current_folder_id: string; is_present: number }>(
             `SELECT id, current_folder_id, is_present FROM tracked_messages
              WHERE mailbox_id = ? AND entry_id = ? LIMIT 1`,
             [mailbox.id, msg.entryId.trim()],
@@ -1197,7 +1197,7 @@ export class TrackingRepository {
         if (msg.fingerprint?.trim() && msg.receivedAt?.trim()) {
           const parsedReceived = Date.parse(msg.receivedAt);
           if (!Number.isNaN(parsedReceived)) {
-            const candidates = await this.db.all<{ id: string; current_folder_id: string }>(
+            const candidates = await this.db.all<{ id: string; current_folder_id: string; is_present: number }>(
               `SELECT id, current_folder_id, is_present FROM tracked_messages
                WHERE mailbox_id = ? AND fingerprint = ? AND received_at = ?`,
               [mailbox.id, msg.fingerprint.trim(), new Date(parsedReceived).toISOString()],
