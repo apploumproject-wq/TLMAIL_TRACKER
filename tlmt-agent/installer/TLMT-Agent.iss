@@ -26,11 +26,14 @@ Source: "..\config.example.json"; DestDir: "{localappdata}\TLMT-Agent"; DestName
 [Icons]
 Name: "{autoprograms}\TLMT Windows Agent"; Filename: "{app}\TLMT-Agent.exe"
 Name: "{autodesktop}\TLMT Windows Agent"; Filename: "{app}\TLMT-Agent.exe"; Tasks: desktopicon
-Name: "{userstartup}\TLMT Windows Agent"; Filename: "{app}\TLMT-Agent.exe"; Tasks: autostart
 
 [Tasks]
 Name: "desktopicon"; Description: "Créer un raccourci sur le Bureau"; Flags: unchecked
-Name: "autostart"; Description: "Démarrer automatiquement à l'ouverture de session Windows"; Flags: checkedonce
 
 [Run]
 Filename: "{app}\TLMT-Agent.exe"; Description: "Lancer TLMT Windows Agent"; Flags: nowait postinstall skipifsilent
+
+[Registry]
+; L'application gère son démarrage automatique au premier lancement.
+; Cette entrée est supprimée proprement à la désinstallation.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TLMT Windows Agent"; ValueData: """{app}\TLMT-Agent.exe"" --config ""{localappdata}\TLMT-Agent\config.json"""; Flags: uninsdeletevalue
