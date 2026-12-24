@@ -317,6 +317,17 @@ const agentSyncSchema = z.object({
     )
     .max(5000)
     .optional(),
+  missingMessages: z
+    .array(
+      z.object({
+        internetMessageId: z.string().max(400).optional().nullable(),
+        entryId: z.string().max(400).optional().nullable(),
+        fingerprint: z.string().max(128).optional().nullable(),
+        receivedAt: z.string().max(80).optional().nullable(),
+      }),
+    )
+    .max(5000)
+    .optional(),
   presentMessages: z
     .array(
       z.object({
