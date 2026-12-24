@@ -98,25 +98,34 @@ def _build_move_item(
     from_folder_path: str,
     to_folder_path: str,
     detected_at: str,
+    previous_row: Optional[dict] = None,
 ) -> dict:
+    # Outlook/MAPI peut ne pas retourner certaines propriétés sur un scan.
+    # On conserve alors les dernières valeurs connues localement au lieu de
+    # produire un événement de déplacement sans expéditeur, objet ou date reçue.
+    previous = previous_row or {}
     item: dict = {
         "fromFolderPath": from_folder_path[:600],
         "toFolderPath": to_folder_path[:600],
+        # L'heure métier est celle de la synchronisation qui constate le mouvement.
         "movedAt": detected_at[:80],
         "fingerprint": msg.fingerprint[:128],
     }
-    inet_id = _safe_id(msg.internet_message_id, 400)
+    inet_id = _safe_id(msg.internet_message_id or previous.get("internet_message_id"), 400)
     if inet_id:
         item["internetMessageId"] = inet_id
-    entry_id = _safe_id(msg.entry_id, 400)
+    entry_id = _safe_id(msg.entry_id or previous.get("entry_id"), 400)
     if entry_id:
         item["entryId"] = entry_id
-    if msg.received_at:
-        item["receivedAt"] = msg.received_at[:80]
-    if msg.sender_email:
-        item["senderEmail"] = msg.sender_email[:320]
-    if msg.subject:
-        item["subject"] = msg.subject[:998]
+    received_at = msg.received_at or previous.get("received_at")
+    if received_at:
+        item["receivedAt"] = str(received_at)[:80]
+    sender_email = msg.sender_email or previous.get("sender_email")
+    if sender_email:
+        item["senderEmail"] = str(sender_email)[:320]
+    subject = msg.subject or previous.get("subject")
+    if subject:
+        item["subject"] = str(subject)[:998]
     return item
 
 
@@ -208,6 +217,7 @@ def reconcile_mailbox_scan(
                     from_folder_path=prev_folder,
                     to_folder_path=msg.folder_path,
                     detected_at=detected_at,
+                    previous_row=match,
                 )
             )
             already_known_count += 1
