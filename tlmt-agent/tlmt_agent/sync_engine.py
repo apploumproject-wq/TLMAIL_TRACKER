@@ -296,7 +296,7 @@ class SyncEngine:
         for idx in range(total_chunks):
             chunk_seed = (
                 f"{self.config.installation_id}|{mailbox_email}|{synced_at}|{idx}|"
-                f"{len(new_msgs)}|{len(moved_msgs)}|{len(present_msgs)}"
+                f"{len(new_msgs)}|{len(moved_msgs)}|{len(present_msgs)}|{len(missing_msgs)}"
             )
             idem_key = _make_idempotency_key("sync", chunk_seed)
             payload = {
