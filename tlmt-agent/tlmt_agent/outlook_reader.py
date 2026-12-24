@@ -68,6 +68,7 @@ class OutlookBackend(Protocol):
 
     def discover_folders(self, mailbox: DetectedMailbox) -> list[DetectedFolder]: ...
 
+
     def scan_folder_messages(
         self,
         mailbox: DetectedMailbox,
@@ -400,6 +401,62 @@ class OutlookClassicReader:
             raise OutlookUnavailableError(f"Dossier Outlook introuvable : {folder.full_path}")
         return resolved
 
+    def _read_item_metadata_fallback(
+        self, entry_id: Optional[str], store_id: Optional[str]
+    ) -> tuple[Optional[str], Optional[str], Optional[str]]:
+        """Complète les champs absents de GetTable sans lire le corps ni les pièces jointes."""
+        if not entry_id or not store_id or self._namespace is None:
+            return None, None, None
+        try:
+            item = self._namespace.GetItemFromID(entry_id, store_id)
+        except Exception as exc:
+            self._logger.debug("Lecture MAPI détaillée indisponible pour un message : %s", exc)
+            return None, None, None
+
+        accessor = getattr(item, "PropertyAccessor", None)
+        sender_email = None
+        if accessor is not None:
+            for prop in (PR_SENDER_SMTP_ADDRESS, PR_SENDER_EMAIL_ADDRESS):
+                try:
+                    sender_email = _extract_email_if_valid(accessor.GetProperty(prop))
+                except Exception:
+                    continue
+                if sender_email:
+                    break
+        if not sender_email:
+            try:
+                sender_email = _extract_email_if_valid(getattr(item, "SenderEmailAddress", None))
+            except Exception:
+                pass
+        if not sender_email:
+            try:
+                sender = getattr(item, "Sender", None)
+                exchange_user = sender.GetExchangeUser() if sender is not None else None
+                if exchange_user is not None:
+                    sender_email = _extract_email_if_valid(
+                        getattr(exchange_user, "PrimarySmtpAddress", None)
+                    )
+            except Exception:
+                pass
+
+        subject = None
+        try:
+            subject = str(getattr(item, "Subject", None) or "").strip()[:998] or None
+        except Exception:
+            pass
+        if not subject and accessor is not None:
+            try:
+                subject = str(accessor.GetProperty(PR_SUBJECT) or "").strip()[:998] or None
+            except Exception:
+                pass
+
+        received_at = None
+        try:
+            received_at = _format_iso_utc(getattr(item, "ReceivedTime", None))
+        except Exception:
+            pass
+        return sender_email, subject, received_at
+
     def scan_folder_messages(
         self,
         mailbox: DetectedMailbox,
@@ -450,6 +507,16 @@ class OutlookClassicReader:
                     if not sender_email and len(row) > 7 and row[7]:
                         sender_email = _extract_email_if_valid(str(row[7]))
                     subject = str(row[8]).strip()[:998] if len(row) > 8 and row[8] else None
+
+                    # GetTable reste le chemin rapide. Pour les seules propriétés
+                    # manquantes, relit l'élément MAPI individuellement (sans Body/PJ).
+                    if not sender_email or not subject or not received_at:
+                        fallback_sender, fallback_subject, fallback_received = self._read_item_metadata_fallback(
+                            entry_id, row_store_id or mailbox.store_id
+                        )
+                        sender_email = sender_email or fallback_sender
+                        subject = subject or fallback_subject
+                        received_at = received_at or fallback_received
 
                     fp = compute_message_fingerprint(
                         email,
