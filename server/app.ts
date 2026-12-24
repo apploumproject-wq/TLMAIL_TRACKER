@@ -326,6 +326,8 @@ const agentSyncSchema = z.object({
         fingerprint: z.string().max(128).optional().nullable(),
         folderPath: z.string().min(1).max(600),
         receivedAt: z.string().max(80).optional().nullable(),
+        senderEmail: z.string().max(320).optional().nullable(),
+        subject: z.string().max(998).optional().nullable(),
       }),
     )
     .max(5000)
@@ -340,6 +342,8 @@ const agentSyncSchema = z.object({
         toFolderPath: z.string().min(1).max(600),
         movedAt: z.string().max(80).optional().nullable(),
         receivedAt: z.string().max(80).optional().nullable(),
+        senderEmail: z.string().max(320).optional().nullable(),
+        subject: z.string().max(998).optional().nullable(),
       }),
     )
     .max(5000)
@@ -363,6 +367,8 @@ const agentSyncSchema = z.object({
         fingerprint: z.string().max(128).optional().nullable(),
         folderPath: z.string().min(1).max(600),
         receivedAt: z.string().max(80).optional().nullable(),
+        senderEmail: z.string().max(320).optional().nullable(),
+        subject: z.string().max(998).optional().nullable(),
       }),
     )
     .max(5000)

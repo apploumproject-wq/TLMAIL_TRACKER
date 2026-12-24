@@ -1396,12 +1396,14 @@ export class TrackingRepository {
             await this.db.run(
               `UPDATE tracked_messages
                SET current_folder_id = ?, last_seen_at = ?, entry_id = COALESCE(?, entry_id),
-                   sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject), is_present = 1
+                   received_at = COALESCE(?, received_at), sender_email = COALESCE(?, sender_email),
+                   subject = COALESCE(?, subject), is_present = 1
                WHERE id = ?`,
               [
                 targetFolder.id,
                 syncedAt,
                 msg.entryId?.trim() || null,
+                msg.receivedAt && !Number.isNaN(Date.parse(msg.receivedAt)) ? new Date(msg.receivedAt).toISOString() : null,
                 msg.senderEmail?.trim() || null,
                 msg.subject?.trim() || null,
                 match.id,
@@ -1426,9 +1428,10 @@ export class TrackingRepository {
               msg.subject?.trim() || null,
             );
           } else {
-            await this.db.run(`UPDATE tracked_messages SET last_seen_at = ?, entry_id = COALESCE(?, entry_id), sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject), is_present = 1 WHERE id = ?`, [
+            await this.db.run(`UPDATE tracked_messages SET last_seen_at = ?, entry_id = COALESCE(?, entry_id), received_at = COALESCE(?, received_at), sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject), is_present = 1 WHERE id = ?`, [
               syncedAt,
               msg.entryId?.trim() || null,
+              msg.receivedAt && !Number.isNaN(Date.parse(msg.receivedAt)) ? new Date(msg.receivedAt).toISOString() : null,
               msg.senderEmail?.trim() || null,
               msg.subject?.trim() || null,
               match.id,
