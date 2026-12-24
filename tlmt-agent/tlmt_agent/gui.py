@@ -81,7 +81,8 @@ class AgentWorkerThread(threading.Thread):
 
         engine = build_engine(config)
         self._emit_status(engine.snapshot)
-        self._next_auto_sync = time.monotonic() + (config.sync_interval_minutes * 60)
+        # Premier cycle automatique dès le démarrage, puis intervalle normal.
+        self._next_auto_sync = time.monotonic() + 10.0
 
         try:
             while not self._stop_event.is_set():
