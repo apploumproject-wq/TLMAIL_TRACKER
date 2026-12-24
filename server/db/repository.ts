@@ -1743,8 +1743,8 @@ export class TrackingRepository {
     }
     if (filter.search?.trim()) {
       const pattern = `%${filter.search.trim().toLowerCase()}%`;
-      where += ' AND (LOWER(e.summary) LIKE ? OR LOWER(COALESCE(e.internet_message_id, \'\')) LIKE ? OR LOWER(COALESCE(e.to_folder_path, \'\')) LIKE ?)';
-      params.push(pattern, pattern, pattern);
+      where += ' AND (LOWER(e.summary) LIKE ? OR LOWER(COALESCE(e.internet_message_id, \'\')) LIKE ? OR LOWER(COALESCE(e.to_folder_path, \'\')) LIKE ? OR LOWER(COALESCE(tm.sender_email, \'\')) LIKE ? OR LOWER(COALESCE(tm.subject, \'\')) LIKE ?)';
+      params.push(pattern, pattern, pattern, pattern, pattern);
     }
 
     const limit = Math.min(Math.max(filter.limit ?? 100, 1), 1000);
@@ -1761,6 +1761,9 @@ export class TrackingRepository {
       agent_name: string | null;
       message_id: string | null;
       internet_message_id: string | null;
+      received_at: string | null;
+      sender_email: string | null;
+      subject: string | null;
       from_folder_path: string | null;
       to_folder_path: string | null;
       reconciliation_method: ReconciliationMethod | null;
@@ -1772,11 +1775,15 @@ export class TrackingRepository {
         e.*,
         c.name AS company_name,
         m.email AS mailbox_email,
-        a.display_name AS agent_name
+        a.display_name AS agent_name,
+        tm.received_at AS received_at,
+        tm.sender_email AS sender_email,
+        tm.subject AS subject
       FROM events e
       LEFT JOIN companies c ON c.id = e.company_id
       LEFT JOIN mailboxes m ON m.id = e.mailbox_id
       LEFT JOIN agents a ON a.id = e.agent_id
+      LEFT JOIN tracked_messages tm ON tm.id = e.message_id
       ${where}
       ORDER BY e.occurred_at DESC
       LIMIT ?`,
@@ -1794,6 +1801,9 @@ export class TrackingRepository {
       agentName: r.agent_name,
       messageId: r.message_id,
       internetMessageId: r.internet_message_id,
+      receivedAt: r.received_at,
+      senderEmail: r.sender_email,
+      subject: r.subject,
       fromFolderPath: r.from_folder_path,
       toFolderPath: r.to_folder_path,
       reconciliationMethod: r.reconciliation_method,
