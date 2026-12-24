@@ -319,8 +319,9 @@ class SyncEngine:
         *,
         enrollment_key: Optional[str] = None,
         force_retry_pending: bool = True,
+        upload_to_server: bool = True,
     ) -> dict:
-        """Exécute un cycle complet : enrôlement → file d'attente → config → découverte → scan → envoi."""
+        """Scanne Outlook localement et, si demandé, transmet la file au serveur."""
         self.snapshot.agent_status = "Synchronisation en cours"
         self.snapshot.last_error = None
         self._emit_snapshot()
@@ -338,20 +339,21 @@ class SyncEngine:
         }
 
         try:
-            # 1. Authentification / récupération de configuration serveur
+            # 1. Récupération de la configuration et envoi uniquement aux échéances prévues.
             server_config: Optional[ServerConfig] = None
             token: Optional[str] = None
-            try:
-                token = self.ensure_registered(enrollment_key=enrollment_key)
-                self.flush_pending_batches(token=token, force_all=force_retry_pending)
-                server_config = self.api.get_config(token)
-                self.db.mark_config_synced(server_config.server_time)
-                self.snapshot.server_status = "Connecté (authentifié)"
-            except ApiError as exc:
-                summary["offline"] = True
-                self.snapshot.last_error = str(exc)
-                self.snapshot.server_status = "Hors ligne (file d'attente active)"
-                self.logger.warning("Serveur injoignable, poursuite en mode hors-ligne : %s", exc)
+            if upload_to_server:
+                try:
+                    token = self.ensure_registered(enrollment_key=enrollment_key)
+                    self.flush_pending_batches(token=token, force_all=force_retry_pending)
+                    server_config = self.api.get_config(token)
+                    self.db.mark_config_synced(server_config.server_time)
+                    self.snapshot.server_status = "Connecté (authentifié)"
+                except ApiError as exc:
+                    summary["offline"] = True
+                    self.snapshot.last_error = str(exc)
+                    self.snapshot.server_status = "Hors ligne (file d'attente active)"
+                    self.logger.warning("Serveur injoignable, poursuite en mode hors-ligne : %s", exc)
 
             # 2. Détection Outlook (boîtes + dossiers)
             mailboxes = self.detect_mailboxes()
@@ -393,13 +395,15 @@ class SyncEngine:
                     ]
                 else:
                     # En mode hors-ligne, on réutilise strictement la dernière config serveur connue en SQLite
-                    cached_cfg = self.db.get_cached_mailbox_config(email)
+                    cached_cfg = self.db.get_cached_mailbox_config_details(email)
                     if cached_cfg is None or not cached_cfg[0]:
                         continue
                     monitored_paths = {p.strip().lower() for p in cached_cfg[1]}
+                    excluded_paths = {p.strip().lower() for p in cached_cfg[2]}
                     monitored_folders = [
                         f for f in folders
                         if f.full_path.strip().lower() in monitored_paths
+                        and f.full_path.strip().lower() not in excluded_paths
                         and not f.is_technical_or_archive
                         and not is_excluded_by_default(f.full_path)
                     ]
@@ -453,7 +457,7 @@ class SyncEngine:
             self.snapshot.examined_messages = total_examined
 
             # 5. Envoi des lots en attente (si connecté)
-            if token and not summary["offline"]:
+            if upload_to_server and token and not summary["offline"]:
                 sent_ok, _ = self.flush_pending_batches(token=token, force_all=True)
                 summary["batchesSent"] = sent_ok
                 if self.db.count_pending_batches() == 0:
