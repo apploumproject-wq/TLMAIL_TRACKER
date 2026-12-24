@@ -1687,24 +1687,30 @@ export class TrackingRepository {
     const messageIds = rows.map((r) => r.id);
     const movementsByMsg = new Map<string, MessageMovement[]>();
     if (messageIds.length > 0) {
-      const placeholders = messageIds.map(() => '?').join(', ');
-      const movRows = await this.db.all<{
-        id: string;
-        message_id: string;
-        from_folder_id: string | null;
-        from_folder_path: string | null;
-        to_folder_id: string;
-        to_folder_path: string;
-        moved_at: string;
-        reconciliation_method: ReconciliationMethod;
-      }>(
-        `SELECT id, message_id, from_folder_id, from_folder_path, to_folder_id, to_folder_path, moved_at, reconciliation_method
-         FROM message_movements
-         WHERE message_id IN (${placeholders})
-         ORDER BY moved_at ASC`,
-        messageIds,
-      );
-      for (const mv of movRows) {
+      // Keep each D1 IN query comfortably below SQLite/D1's bound-parameter
+      // ceiling. The API can return up to 200 messages, so one query per page
+      // may exceed that limit even though the primary message query succeeds.
+      const movementBatchSize = 80;
+      for (let offset = 0; offset < messageIds.length; offset += movementBatchSize) {
+        const batchIds = messageIds.slice(offset, offset + movementBatchSize);
+        const placeholders = batchIds.map(() => '?').join(', ');
+        const movRows = await this.db.all<{
+          id: string;
+          message_id: string;
+          from_folder_id: string | null;
+          from_folder_path: string | null;
+          to_folder_id: string;
+          to_folder_path: string;
+          moved_at: string;
+          reconciliation_method: ReconciliationMethod;
+        }>(
+          `SELECT id, message_id, from_folder_id, from_folder_path, to_folder_id, to_folder_path, moved_at, reconciliation_method
+           FROM message_movements
+           WHERE message_id IN (${placeholders})
+           ORDER BY moved_at ASC`,
+          batchIds,
+        );
+        for (const mv of movRows) {
         const list = movementsByMsg.get(mv.message_id) ?? [];
         list.push({
           id: mv.id,
@@ -1717,6 +1723,7 @@ export class TrackingRepository {
           reconciliationMethod: mv.reconciliation_method,
         });
         movementsByMsg.set(mv.message_id, list);
+        }
       }
     }
 
