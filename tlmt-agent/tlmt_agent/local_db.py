@@ -92,6 +92,8 @@ class LocalDatabase:
                 fingerprint TEXT NOT NULL,
                 current_folder_path TEXT NOT NULL,
                 received_at TEXT,
+                sender_email TEXT,
+                subject TEXT,
                 first_seen_at TEXT NOT NULL,
                 last_seen_at TEXT NOT NULL,
                 is_present_last_scan INTEGER NOT NULL DEFAULT 1,
@@ -130,6 +132,12 @@ class LocalDatabase:
             );
             """
         )
+        # Migration locale non destructive pour les installations déjà existantes.
+        observed_columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(observed_messages)")}
+        if "sender_email" not in observed_columns:
+            self._conn.execute("ALTER TABLE observed_messages ADD COLUMN sender_email TEXT")
+        if "subject" not in observed_columns:
+            self._conn.execute("ALTER TABLE observed_messages ADD COLUMN subject TEXT")
         self._conn.commit()
 
     # ------------------------------------------------------------------
@@ -393,7 +401,7 @@ class LocalDatabase:
             """
             SELECT id, mailbox_email, internet_message_id, pr_search_key, entry_id,
                    store_id, fingerprint, current_folder_path, received_at,
-                   first_seen_at, last_seen_at, is_present_last_scan
+                   sender_email, subject, first_seen_at, last_seen_at, is_present_last_scan
             FROM observed_messages
             WHERE mailbox_email = ?
             """,
@@ -463,6 +471,8 @@ class LocalDatabase:
                             store_id = COALESCE(?, store_id),
                             current_folder_path = ?,
                             received_at = COALESCE(?, received_at),
+                            sender_email = COALESCE(?, sender_email),
+                            subject = COALESCE(?, subject),
                             last_seen_at = ?,
                             is_present_last_scan = 1
                         WHERE id = ?
@@ -474,6 +484,8 @@ class LocalDatabase:
                             msg.store_id,
                             msg.folder_path,
                             msg.received_at,
+                            msg.sender_email,
+                            msg.subject,
                             seen_at,
                             existing["id"],
                         ),
@@ -484,8 +496,8 @@ class LocalDatabase:
                         INSERT INTO observed_messages (
                             mailbox_email, internet_message_id, pr_search_key, entry_id,
                             store_id, fingerprint, current_folder_path, received_at,
-                            first_seen_at, last_seen_at, is_present_last_scan
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                            sender_email, subject, first_seen_at, last_seen_at, is_present_last_scan
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                         """,
                         (
                             low,
@@ -496,6 +508,8 @@ class LocalDatabase:
                             msg.fingerprint,
                             msg.folder_path,
                             msg.received_at,
+                            msg.sender_email,
+                            msg.subject,
                             seen_at,
                             seen_at,
                         ),

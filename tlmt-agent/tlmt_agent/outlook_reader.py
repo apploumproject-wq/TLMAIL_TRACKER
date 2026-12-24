@@ -25,6 +25,9 @@ PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001E"
 PR_SEARCH_KEY = "http://schemas.microsoft.com/mapi/proptag/0x300B0102"
 PR_INTERNET_MESSAGE_ID = "http://schemas.microsoft.com/mapi/proptag/0x1035001F"
 PR_MESSAGE_DELIVERY_TIME = "http://schemas.microsoft.com/mapi/proptag/0x0E060040"
+PR_SENDER_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
+PR_SENDER_EMAIL_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x0C1F001F"
+PR_SUBJECT = "http://schemas.microsoft.com/mapi/proptag/0x0037001F"
 PR_STORE_ENTRYID = "http://schemas.microsoft.com/mapi/proptag/0x0FFB0102"
 PR_EMAIL_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x3003001E"
 PR_MAILBOX_OWNER_ENTRYID = "http://schemas.microsoft.com/mapi/proptag/0x661B0102"
@@ -421,6 +424,9 @@ class OutlookClassicReader:
             cols.Add(PR_SEARCH_KEY)
             cols.Add(PR_INTERNET_MESSAGE_ID)
             cols.Add(PR_MESSAGE_DELIVERY_TIME)
+            cols.Add(PR_SENDER_SMTP_ADDRESS)
+            cols.Add(PR_SENDER_EMAIL_ADDRESS)
+            cols.Add(PR_SUBJECT)
 
             while not table.EndOfTable:
                 rows = table.GetArray(batch_size)
@@ -432,6 +438,12 @@ class OutlookClassicReader:
                     search_key = _to_hex(row[2]) if len(row) > 2 else None
                     inet_id = str(row[3]).strip() if len(row) > 3 and row[3] else None
                     received_at = _format_iso_utc(row[4]) if len(row) > 4 else None
+                    sender_email = None
+                    if len(row) > 5 and row[5]:
+                        sender_email = _extract_email_if_valid(str(row[5]))
+                    if not sender_email and len(row) > 6 and row[6]:
+                        sender_email = _extract_email_if_valid(str(row[6]))
+                    subject = str(row[7]).strip()[:998] if len(row) > 7 and row[7] else None
 
                     fp = compute_message_fingerprint(
                         email,
@@ -449,6 +461,8 @@ class OutlookClassicReader:
                             pr_search_key=search_key,
                             internet_message_id=inet_id,
                             received_at=received_at,
+                            sender_email=sender_email,
+                            subject=subject,
                             fingerprint=fp,
                         )
                     )

@@ -60,6 +60,10 @@ def _build_api_item(msg: ObservedMessageMeta, *, folder_path: str) -> dict:
         item["entryId"] = entry_id
     if msg.received_at:
         item["receivedAt"] = msg.received_at[:80]
+    if msg.sender_email:
+        item["senderEmail"] = msg.sender_email[:320]
+    if msg.subject:
+        item["subject"] = msg.subject[:998]
     return item
 
 
@@ -84,6 +88,10 @@ def _build_move_item(
         item["entryId"] = entry_id
     if msg.received_at:
         item["receivedAt"] = msg.received_at[:80]
+    if msg.sender_email:
+        item["senderEmail"] = msg.sender_email[:320]
+    if msg.subject:
+        item["subject"] = msg.subject[:998]
     return item
 
 
