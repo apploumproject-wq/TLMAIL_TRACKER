@@ -488,6 +488,7 @@ class TestTLMTAgentUnit(unittest.TestCase):
             server_time="2026-12-24T09:00:00Z",
             mailboxes=[ServerMailboxConfig(
                 email="avrplomberie@avrplomberie.fr",
+                company_name="AVR PLOMBERIE",
                 monitoring_enabled=True,
                 monitored_folders=["Boîte de réception"],
                 excluded_folders=[],
