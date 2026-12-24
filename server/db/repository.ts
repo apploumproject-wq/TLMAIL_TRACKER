@@ -1626,7 +1626,8 @@ export class TrackingRepository {
       entry_id: string | null;
       fingerprint: string | null;
       current_folder_id: string;
-      current_folder_path: string;
+      current_folder_path: string | null;
+      current_folder_is_monitored: number | null;
       received_at: string | null;
       sender_email: string | null;
       subject: string | null;
@@ -1640,11 +1641,12 @@ export class TrackingRepository {
         m.email AS mailbox_email,
         m.company_id AS company_id,
         c.name AS company_name,
-        f.full_path AS current_folder_path
+        f.full_path AS current_folder_path,
+        f.is_monitored AS current_folder_is_monitored
       FROM tracked_messages tm
       JOIN mailboxes m ON m.id = tm.mailbox_id
       JOIN companies c ON c.id = m.company_id
-      JOIN folders f ON f.id = tm.current_folder_id
+      LEFT JOIN folders f ON f.id = tm.current_folder_id
       ${where}
       ORDER BY COALESCE(tm.last_moved_at, tm.first_seen_at) DESC
       LIMIT ?`,
@@ -1700,6 +1702,7 @@ export class TrackingRepository {
         fingerprint: r.fingerprint,
         currentFolderId: r.current_folder_id,
         currentFolderPath: r.current_folder_path,
+        currentFolderIsMonitored: r.current_folder_is_monitored === 1,
         receivedAt: r.received_at,
         senderEmail: r.sender_email,
         subject: r.subject,
