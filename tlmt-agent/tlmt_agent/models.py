@@ -87,6 +87,7 @@ class SyncBatchPlan:
     new_messages: list[dict]
     moved_messages: list[dict]
     present_messages: list[dict]
+    missing_messages: list[dict]
     updated_observations: list[ObservedMessageMeta]
     examined_count: int
     already_known_count: int
