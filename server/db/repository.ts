@@ -1181,6 +1181,10 @@ export class TrackingRepository {
             [toFolder.id, movedAt, syncedAt, entryId, senderEmail, subject, messageId],
           );
         } else {
+          await this.db.run(
+            `UPDATE tracked_messages SET sender_email = COALESCE(?, sender_email), subject = COALESCE(?, subject) WHERE id = ?`,
+            [senderEmail, subject, messageId],
+          );
           // Si le message a été créé directement dans le dossier cible juste avant (cas d'un explicit_move initial),
           // on autorise l'enregistrement du mouvement initial uniquement s'il n'a encore aucun mouvement enregistré.
           const anyMove = await this.db.get<{ cnt: number }>(
