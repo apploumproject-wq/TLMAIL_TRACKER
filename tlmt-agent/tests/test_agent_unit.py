@@ -772,14 +772,22 @@ class TestOutlookMetadataFallback(unittest.TestCase):
                 self.Sender = Sender()
 
         class Namespace:
+            def __init__(self):
+                self.calls = 0
+
             def GetItemFromID(self, entry_id, store_id):
+                self.calls += 1
                 self.args = (entry_id, store_id)
                 return Item()
 
         reader = OutlookClassicReader()
         reader._namespace = Namespace()
         sender, subject, received = reader._read_item_metadata_fallback("ENTRY-1", "STORE-1")
+        # Le scan suivant réutilise le résultat sans nouvel appel COM.
+        cached = reader._read_item_metadata_fallback("ENTRY-1", "STORE-1")
 
+        self.assertEqual(cached, (sender, subject, received))
+        self.assertEqual(reader._namespace.calls, 1)
         self.assertEqual(sender, "client.example@example.fr")
         self.assertEqual(subject, "Demande de dépannage")
         self.assertEqual(received, "2026-12-23T10:15:00Z")
