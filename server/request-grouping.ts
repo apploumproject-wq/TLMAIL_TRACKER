@@ -140,7 +140,7 @@ export function buildRequestGroupingSuggestions(
         groupId: `GROUPE-${String(suggestions.length + 1).padStart(3, '0')}`,
         companyName: anchor.companyName ?? '',
         mailboxEmail: anchor.mailboxEmail ?? '',
-        senderEmail: anchor.senderEmail,
+        senderEmail: anchor.senderEmail ?? '',
         referenceSubject: anchor.subject ?? '',
         messageCount: cluster.length,
         firstReceivedAt: new Date(first.receivedTime).toISOString(),
