@@ -22,6 +22,7 @@ async function run() {
   const firstMigrations = await runMigrations(db);
   assert.ok(firstMigrations.includes('0001_initial.sql'), '0001_initial.sql doit être appliqué');
   assert.ok(firstMigrations.includes('0002_integrity_hardening.sql'), '0002_integrity_hardening.sql doit être appliqué');
+  assert.ok(firstMigrations.includes('0004_folder_count_snapshots.sql'), '0004_folder_count_snapshots.sql doit être appliqué');
   const secondMigrations = await runMigrations(db);
   assert.equal(secondMigrations.length, 0, 'Les migrations doivent être idempotentes');
 
@@ -285,6 +286,26 @@ async function run() {
   // 7. Étape 10 : Cohérence tableau de bord, filtres par dossier/boîte et exclusion boîtes en pause
   const dashAll = await repo.getDashboardData({ origin: 'real', periodDays: 7 });
   assert.equal(dashAll.kpis.totalCompanies, 1);
+
+  // Indicateurs journaliers : premier snapshot comme baseline, entrées uniques,
+  // stock actuel et sorties calculées sans interprétation métier.
+  const dailyByPath = new Map(dashAll.dailyKpis.byFolder.map((row) => [row.folderPath, row]));
+  const dailyInbox = dailyByPath.get('Boîte de réception')!;
+  const daily01 = dailyByPath.get('Boîte de réception/01 - Demandes à saisir')!;
+  const daily03 = dailyByPath.get('Boîte de réception/03 - Demandes traitées')!;
+  assert.ok(dailyInbox, 'La boîte de réception doit avoir un KPI journalier');
+  assert.equal(dailyInbox.startCount, 2);
+  assert.equal(dailyInbox.incomingToday, 1);
+  assert.equal(dailyInbox.currentCount, 1);
+  assert.equal(dailyInbox.exitedToday, 2);
+  assert.equal(daily01.startCount, 0);
+  assert.equal(daily01.incomingToday, 1);
+  assert.equal(daily01.currentCount, 0);
+  assert.equal(daily01.exitedToday, 1);
+  assert.equal(daily03.startCount, 0);
+  assert.equal(daily03.incomingToday, 1);
+  assert.equal(daily03.currentCount, 1);
+  assert.equal(daily03.exitedToday, 0);
   assert.equal(dashAll.kpis.monitoredMailboxes, 2);
   // main: inbox(1) + 01(0) + 03(1) + 04c(1) = 3 | contact: inbox(7) => total 10 (hors Archives 500, tech 42, brouillons 3!)
   assert.equal(dashAll.kpis.totalMessagesCurrent, 10);
@@ -295,6 +316,8 @@ async function run() {
 
   // Filtrer par Boîte de réception de mbMain ne doit PAS inclure les compteurs/événements de mbContact
   const dashInboxMain = await repo.getDashboardData({ origin: 'real', folderId: inboxMain.id, periodDays: 7 });
+  assert.equal(dashInboxMain.dailyKpis.byFolder.length, 1, 'Le KPI journalier doit respecter le filtre dossier');
+  assert.equal(dashInboxMain.dailyKpis.byFolder[0].folderId, inboxMain.id);
   assert.equal(dashInboxMain.kpis.totalMessagesCurrent, 1);
   assert.equal(dashInboxMain.kpis.newMessagesInPeriod, 3);
 
