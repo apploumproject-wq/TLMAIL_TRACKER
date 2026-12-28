@@ -841,7 +841,7 @@ app.get('/api/events/export', requireUser, async (req, res) => {
     eventType: parseEventType(req.query.eventType),
     periodDays: Number(req.query.periodDays) || undefined,
     search: typeof req.query.search === 'string' ? req.query.search : undefined,
-    limit: 1000,
+    limit: 50000,
   });
 
   const historyHeaders = [
@@ -880,17 +880,29 @@ app.get('/api/events/export', requireUser, async (req, res) => {
     companyId,
     mailboxId,
     periodDays: 1,
-    limit: 1000,
+    limit: 50000,
   });
+  const incomingByFolder = new Map<string, Set<string>>();
   const processedByFolder = new Map<string, { saisie: Set<string>; association: Set<string> }>();
   const normalizePath = (value: string | null | undefined) => (value ?? '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
   for (const event of movementEvents) {
-    if (event.eventType !== 'message_moved' || event.occurredAt < dashboard.dailyKpis.dayStart || !event.fromFolderPath || !event.toFolderPath) continue;
+    if (event.occurredAt < dashboard.dailyKpis.dayStart) continue;
     const messageKey = event.messageId || event.internetMessageId;
     if (!messageKey) continue;
+
+    if (event.eventType === 'new_message' || event.eventType === 'message_moved') {
+      if (event.toFolderPath) {
+        const incomingKey = `${event.mailboxId ?? ''}\u0000${event.toFolderPath}`;
+        const incoming = incomingByFolder.get(incomingKey) ?? new Set<string>();
+        incoming.add(messageKey);
+        incomingByFolder.set(incomingKey, incoming);
+      }
+    }
+    if (event.eventType !== 'message_moved' || !event.fromFolderPath || !event.toFolderPath) continue;
+
     const source = normalizePath(event.fromFolderPath);
     const destination = normalizePath(event.toFolderPath);
     const isSaisieFlow = /a\s+saisir|to\s+process|pending.*(entry|input)/.test(source)
@@ -907,23 +919,29 @@ app.get('/api/events/export', requireUser, async (req, res) => {
 
   const countHeaders = [
     'Entreprise', 'Boîte mail', 'Dossier détecté automatiquement',
-    'Stock au départ', 'Mails saisis', 'Mails associés', 'Total mails traités (uniques)',
-    'Stock actuel', 'Date du stock de départ (ISO)',
+    'Stock au départ', 'Entrés depuis', 'Mails saisis', 'Mails associés',
+    'Total mails traités (uniques)', 'Stock actuel', 'Sortis du dossier',
+    'Date du stock de départ (ISO)',
   ];
   const countRows = dashboard.dailyKpis.byFolder.map((folder) => {
-    const counts = processedByFolder.get(`${folder.mailboxId}\u0000${folder.folderPath}`);
+    const key = `${folder.mailboxId}\u0000${folder.folderPath}`;
+    const counts = processedByFolder.get(key);
     const saisie = counts?.saisie.size ?? 0;
     const association = counts?.association.size ?? 0;
     const uniqueTotal = new Set([...(counts?.saisie ?? []), ...(counts?.association ?? [])]).size;
+    const incoming = incomingByFolder.get(key)?.size ?? 0;
+    const exited = Math.max(0, folder.startCount + incoming - folder.currentCount);
     return [
       folder.companyName,
       folder.mailboxEmail,
       folder.folderPath,
       folder.startCount,
+      incoming,
       saisie,
       association,
       uniqueTotal,
       folder.currentCount,
+      exited,
       folder.baselineAt,
     ];
   });
