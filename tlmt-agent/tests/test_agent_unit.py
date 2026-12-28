@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,6 +23,12 @@ from tlmt_agent.reconciliation import reconcile_mailbox_scan
 from tlmt_agent.security import SecretStorageError, protect_secret
 from tlmt_agent.sync_engine import SyncEngine
 from tlmt_agent.outlook_reader import OutlookClassicReader
+
+
+def _future_received_at(days: int = 1) -> str:
+    """Date future stable pour tester un nouveau message après la baseline réelle."""
+    value = datetime.now(timezone.utc) + timedelta(days=days)
+    return value.isoformat().replace("+00:00", "Z")
 
 
 class TestWindowsAutoStart(unittest.TestCase):
@@ -328,7 +335,7 @@ class TestTLMTAgentUnit(unittest.TestCase):
         store.messages[1].folder_path = "Boîte de réception/03 - Demandes traitées"
         store.messages[1].entry_id = "E2-NEW-AFTER-MOVE"
         store.messages.append(
-            FakeMessage("<m3@avr>", "SK3", "E3", "2026-12-25T10:00:00Z", "Boîte de réception")
+            FakeMessage("<m3@avr>", "SK3", "E3", _future_received_at(), "Boîte de réception")
         )
         r3 = engine.run_sync_cycle()
         self.assertEqual(r3["messagesExamined"], 3)
@@ -544,7 +551,7 @@ class TestTLMTAgentUnit(unittest.TestCase):
         # Scan intermédiaire : l'événement est durablement mis en file SQLite,
         # sans requête de transmission au serveur.
         store.messages.append(
-            FakeMessage("<five-minute@avr>", "SK-5M", "E-5M", "2026-12-25T10:00:00Z", "Boîte de réception")
+            FakeMessage("<five-minute@avr>", "SK-5M", "E-5M", _future_received_at(), "Boîte de réception")
         )
         scanned = engine.run_sync_cycle(upload_to_server=False)
         self.assertEqual(scanned["newMessages"], 1)
@@ -595,7 +602,7 @@ class TestTLMTAgentUnit(unittest.TestCase):
         # Coupure réseau : nouveau message conservé en file SQLite locale
         api.online = False
         store.messages.append(
-            FakeMessage("<m-offline@avr>", "SKO", "EO", "2026-12-25T11:00:00Z", "Boîte de réception")
+            FakeMessage("<m-offline@avr>", "SKO", "EO", _future_received_at(), "Boîte de réception")
         )
         r_off = engine.run_sync_cycle()
         self.assertTrue(r_off["offline"])
