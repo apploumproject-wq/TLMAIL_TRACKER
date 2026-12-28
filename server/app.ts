@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import type { DatabaseAdapter } from './db/adapter.ts';
 import { TrackingRepository } from './db/repository.ts';
+import { createXlsxWorkbook } from './xlsx.ts';
 import { clearDemoData, seedDemoData } from './db/demo-seed.ts';
 import {
   constantTimeEqualHex,
@@ -831,10 +832,12 @@ app.get('/api/events', requireUser, async (req, res) => {
 
 app.get('/api/events/export', requireUser, async (req, res) => {
   const origin = parseOrigin(req.query.origin);
+  const companyId = typeof req.query.companyId === 'string' && req.query.companyId ? req.query.companyId : undefined;
+  const mailboxId = typeof req.query.mailboxId === 'string' && req.query.mailboxId ? req.query.mailboxId : undefined;
   const events = await repo.listEvents({
     origin,
-    companyId: typeof req.query.companyId === 'string' && req.query.companyId ? req.query.companyId : undefined,
-    mailboxId: typeof req.query.mailboxId === 'string' && req.query.mailboxId ? req.query.mailboxId : undefined,
+    companyId,
+    mailboxId,
     folderPath: typeof req.query.folderPath === 'string' && req.query.folderPath ? req.query.folderPath : undefined,
     eventType: parseEventType(req.query.eventType),
     periodDays: Number(req.query.periodDays) || undefined,
@@ -842,52 +845,78 @@ app.get('/api/events/export', requireUser, async (req, res) => {
     limit: 1000,
   });
 
-  const headers = [
-    'Date (ISO)',
-    'Origine',
-    'Type événement',
-    'Entreprise',
-    'Boîte mail',
-    'Agent',
-    'Dossier source',
-    'Dossier destination',
-    'Méthode de rapprochement',
-    'Identifiant message',
-    'Date de réception Outlook (ISO)',
-    'Expéditeur',
-    'Objet',
-    'Résumé',
+  const historyHeaders = [
+    'Date (ISO)', 'Origine', 'Type événement', 'Entreprise', 'Boîte mail', 'Agent',
+    'Dossier source', 'Dossier destination', 'Méthode de rapprochement',
+    'Identifiant message', 'Date de réception Outlook (ISO)', 'Expéditeur', 'Objet', 'Résumé',
   ];
+  const historyRows = events.map((ev) => [
+    ev.occurredAt,
+    ev.dataOrigin === 'demo' ? 'DEMO' : 'REEL',
+    ev.eventType,
+    ev.companyName ?? '',
+    ev.mailboxEmail ?? '',
+    ev.agentName ?? '',
+    ev.fromFolderPath ?? '',
+    ev.toFolderPath ?? '',
+    ev.reconciliationMethod ?? '',
+    ev.internetMessageId ?? '',
+    ev.receivedAt ?? '',
+    ev.senderEmail ?? '',
+    ev.subject ?? '',
+    ev.summary,
+  ]);
 
-  const rows = events.map((ev) =>
-    [
-      ev.occurredAt,
-      ev.dataOrigin === 'demo' ? 'DEMO' : 'REEL',
-      ev.eventType,
-      ev.companyName ?? '',
-      ev.mailboxEmail ?? '',
-      ev.agentName ?? '',
-      ev.fromFolderPath ?? '',
-      ev.toFolderPath ?? '',
-      ev.reconciliationMethod ?? '',
-      ev.internetMessageId ?? '',
-      ev.receivedAt ?? '',
-      ev.senderEmail ?? '',
-      ev.subject ?? '',
-      ev.summary,
-    ]
-      .map(escapeCsvCell)
-      .join(';'),
-  );
+  // Les comptages sont calculés côté serveur à partir des snapshots quotidiens
+  // et des déplacements réels, indépendamment des filtres de recherche du journal.
+  const dashboard = await repo.getDashboardData({
+    origin,
+    companyId,
+    mailboxId,
+    periodDays: 1,
+  });
+  const movementEvents = await repo.listEvents({
+    origin,
+    companyId,
+    mailboxId,
+    periodDays: 1,
+    limit: 1000,
+  });
+  const movedByFolder = new Map<string, Set<string>>();
+  for (const event of movementEvents) {
+    if (event.eventType !== 'message_moved' || event.occurredAt < dashboard.dailyKpis.dayStart || !event.toFolderPath) continue;
+    const messageKey = event.messageId || event.internetMessageId;
+    if (!messageKey) continue;
+    const key = `${event.mailboxId ?? ''}\u0000${event.toFolderPath}`;
+    const ids = movedByFolder.get(key) ?? new Set<string>();
+    ids.add(messageKey);
+    movedByFolder.set(key, ids);
+  }
 
-  // BOM UTF-8 pour une ouverture propre dans Excel en français
-  const csv = `\uFEFF${headers.map(escapeCsvCell).join(';')}\r\n${rows.join('\r\n')}\r\n`;
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  const countHeaders = [
+    'Entreprise', 'Boîte mail', 'Dossier détecté automatiquement',
+    'Stock au départ', 'Mails déplacés vers ce dossier', 'Stock actuel', 'Date du stock de départ (ISO)',
+  ];
+  const countRows = dashboard.dailyKpis.byFolder.map((folder) => [
+    folder.companyName,
+    folder.mailboxEmail,
+    folder.folderPath,
+    folder.startCount,
+    movedByFolder.get(`${folder.mailboxId}\u0000${folder.folderPath}`)?.size ?? 0,
+    folder.currentCount,
+    folder.baselineAt,
+  ]);
+
+  const workbook = createXlsxWorkbook([
+    { name: 'Historique', rows: [historyHeaders, ...historyRows] },
+    { name: 'Comptages', rows: [countHeaders, ...countRows] },
+  ]);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader(
     'Content-Disposition',
-    `attachment; filename="tlmail-historique-${origin}-${new Date().toISOString().slice(0, 10)}.csv"`,
+    `attachment; filename="tlmail-export-${origin}-${new Date().toISOString().slice(0, 10)}.xlsx"`,
   );
-  res.send(csv);
+  res.end(workbook);
 });
 
 app.get('/api/agents', requireUser, async (req, res) => {
