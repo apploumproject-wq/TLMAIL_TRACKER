@@ -359,14 +359,14 @@ export function DashboardView({
         </section>
       )}
 
-      {/* Flux quotidien par dossier : cohorte entrée depuis le début de journée */ }
+      {/* Évolution du nombre de mails par dossier */ }
       {data && !isEmpty && (
         <section className="space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">Activité du jour par dossier</h2>
+              <h2 className="text-base font-semibold text-slate-900">Évolution des dossiers aujourd'hui</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Depuis {formatDateTime(data.dailyKpis.dayStart)} · chaque mail est compté une seule fois par dossier.
+                Point de départ : première synchronisation Outlook depuis {formatDateTime(data.dailyKpis.dayStart)}.
               </p>
             </div>
             <div className="text-right">
@@ -380,9 +380,10 @@ export function DashboardView({
                 <tr>
                   <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500">Dossier</th>
                   <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500">Boîte mail</th>
-                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Passés depuis ce matin</th>
-                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Encore présents (dernière sync)</th>
-                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Traités / sortis du dossier</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Au départ</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Entrés depuis</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Maintenant</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Sortis du dossier</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -393,15 +394,16 @@ export function DashboardView({
                       <p className="text-xs text-slate-500">{folder.companyName} · {folder.folderPath}</p>
                     </td>
                     <td className="px-4 py-3 text-slate-600">{folder.mailboxEmail}</td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums text-blue-700">{formatNumber(folder.enteredToday)}</td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums text-amber-700">{formatNumber(folder.remainingNow)}</td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-emerald-700">{formatNumber(folder.processedToday)}</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">{formatNumber(folder.startCount)}</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-blue-700">+{formatNumber(folder.incomingToday)}</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-amber-700">{formatNumber(folder.currentCount)}</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-emerald-700">{formatNumber(folder.exitedToday)}</td>
                   </tr>
                 ))}
                 {data.dailyKpis.byFolder.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="px-4 py-6 text-center text-sm text-slate-500">
-                      Aucun mail n'est encore entré dans un dossier surveillé depuis ce matin.
+                    <td colSpan={6} className="px-4 py-6 text-center text-sm text-slate-500">
+                      Les premiers chiffres apparaîtront après la première synchronisation Outlook de la journée.
                     </td>
                   </tr>
                 )}
@@ -409,11 +411,10 @@ export function DashboardView({
             </table>
           </div>
           <p className="text-xs text-slate-500">
-            « Traités / sortis » = mails entrés dans ce dossier depuis ce matin moins ceux qui y sont encore présents à la dernière synchronisation Outlook.
+            « Sortis du dossier » = stock au départ + mails entrés depuis − stock actuel. Les nombres sont des volumes, pas une interprétation du travail de l'employé.
           </p>
         </section>
       )}
-
       {/* Indicateurs clés (séparation explicite : état actuel vs période historique) */}
       {data && !isEmpty && (
         <>
