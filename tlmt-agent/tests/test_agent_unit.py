@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -792,6 +793,32 @@ class TestOutlookMetadataFallback(unittest.TestCase):
         self.assertEqual(subject, "Demande de dépannage")
         self.assertEqual(received, "2026-12-23T10:15:00Z")
         self.assertEqual(reader._namespace.args, ("ENTRY-1", "STORE-1"))
+
+    def test_partial_metadata_cache_retries_missing_received_time_after_ttl(self) -> None:
+        class Item:
+            SenderEmailAddress = "client@example.fr"
+            Subject = "Facture"
+            ReceivedTime = "2026-12-23T10:15:00Z"
+
+        class Namespace:
+            def __init__(self):
+                self.calls = 0
+
+            def GetItemFromID(self, entry_id, store_id):
+                self.calls += 1
+                return Item()
+
+        reader = OutlookClassicReader()
+        reader._namespace = Namespace()
+        reader._metadata_fallback_cache[("STORE-1", "ENTRY-1")] = (
+            time.monotonic() - 31 * 60,
+            ("client@example.fr", "Facture", None),
+        )
+
+        values = reader._read_item_metadata_fallback("ENTRY-1", "STORE-1")
+
+        self.assertEqual(reader._namespace.calls, 1)
+        self.assertEqual(values, ("client@example.fr", "Facture", "2026-12-23T10:15:00Z"))
 
     def test_backfill_version_two_retries_existing_installations_once(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
