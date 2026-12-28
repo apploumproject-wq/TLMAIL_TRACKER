@@ -58,14 +58,14 @@ export async function apiRequest<T>(
   return (isJson ? await response.json() : await response.text()) as T;
 }
 
-export async function downloadAuthenticatedCsv(path: string, filename: string): Promise<void> {
+export async function downloadAuthenticatedFile(path: string, filename: string): Promise<void> {
   const headers = new Headers();
   if (memorySessionToken) {
     headers.set('Authorization', `Bearer ${memorySessionToken}`);
   }
   const response = await fetch(path, { headers });
   if (!response.ok) {
-    throw new ApiError('Impossible d’exporter le fichier CSV.', response.status);
+    throw new ApiError('Impossible de télécharger le fichier Excel.', response.status);
   }
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);

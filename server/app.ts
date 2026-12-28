@@ -3,10 +3,10 @@ import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import type { DatabaseAdapter } from './db/adapter.ts';
 import { TrackingRepository } from './db/repository.ts';
+import { createXlsxWorkbook } from './xlsx.ts';
 import { clearDemoData, seedDemoData } from './db/demo-seed.ts';
 import {
   constantTimeEqualHex,
-  escapeCsvCell,
   hashPassword,
   sha256Hex,
   verifyPassword,
@@ -831,63 +831,156 @@ app.get('/api/events', requireUser, async (req, res) => {
 
 app.get('/api/events/export', requireUser, async (req, res) => {
   const origin = parseOrigin(req.query.origin);
+  const companyId = typeof req.query.companyId === 'string' && req.query.companyId ? req.query.companyId : undefined;
+  const mailboxId = typeof req.query.mailboxId === 'string' && req.query.mailboxId ? req.query.mailboxId : undefined;
   const events = await repo.listEvents({
     origin,
-    companyId: typeof req.query.companyId === 'string' && req.query.companyId ? req.query.companyId : undefined,
-    mailboxId: typeof req.query.mailboxId === 'string' && req.query.mailboxId ? req.query.mailboxId : undefined,
+    companyId,
+    mailboxId,
     folderPath: typeof req.query.folderPath === 'string' && req.query.folderPath ? req.query.folderPath : undefined,
     eventType: parseEventType(req.query.eventType),
     periodDays: Number(req.query.periodDays) || undefined,
     search: typeof req.query.search === 'string' ? req.query.search : undefined,
-    limit: 1000,
+    limit: 50000,
   });
 
-  const headers = [
-    'Date (ISO)',
-    'Origine',
-    'Type événement',
-    'Entreprise',
-    'Boîte mail',
-    'Agent',
-    'Dossier source',
-    'Dossier destination',
-    'Méthode de rapprochement',
-    'Identifiant message',
-    'Date de réception Outlook (ISO)',
-    'Expéditeur',
-    'Objet',
-    'Résumé',
+  const historyHeaders = [
+    'Date (ISO)', 'Origine', 'Type événement', 'Entreprise', 'Boîte mail', 'Agent',
+    'Dossier source', 'Dossier destination', 'Méthode de rapprochement',
+    'Identifiant message', 'Date de réception Outlook (ISO)', 'Expéditeur', 'Objet', 'Résumé',
   ];
+  const historyRows = events.map((ev) => [
+    ev.occurredAt,
+    ev.dataOrigin === 'demo' ? 'DEMO' : 'REEL',
+    ev.eventType,
+    ev.companyName ?? '',
+    ev.mailboxEmail ?? '',
+    ev.agentName ?? '',
+    ev.fromFolderPath ?? '',
+    ev.toFolderPath ?? '',
+    ev.reconciliationMethod ?? '',
+    ev.internetMessageId ?? '',
+    ev.receivedAt ?? '',
+    ev.senderEmail ?? '',
+    ev.subject ?? '',
+    ev.summary,
+  ]);
 
-  const rows = events.map((ev) =>
-    [
-      ev.occurredAt,
-      ev.dataOrigin === 'demo' ? 'DEMO' : 'REEL',
-      ev.eventType,
-      ev.companyName ?? '',
-      ev.mailboxEmail ?? '',
-      ev.agentName ?? '',
-      ev.fromFolderPath ?? '',
-      ev.toFolderPath ?? '',
-      ev.reconciliationMethod ?? '',
-      ev.internetMessageId ?? '',
-      ev.receivedAt ?? '',
-      ev.senderEmail ?? '',
-      ev.subject ?? '',
-      ev.summary,
-    ]
-      .map(escapeCsvCell)
-      .join(';'),
-  );
+  // Les comptages sont calculés côté serveur à partir des snapshots quotidiens
+  // et des déplacements réels, indépendamment des filtres de recherche du journal.
+  const dashboard = await repo.getDashboardData({
+    origin,
+    companyId,
+    mailboxId,
+    periodDays: 1,
+    dayStart: typeof req.query.dayStart === 'string' ? req.query.dayStart : undefined,
+  });
+  const movementEvents = await repo.listEvents({
+    origin,
+    companyId,
+    mailboxId,
+    periodDays: 1,
+    limit: 50000,
+  });
+  const incomingByFolder = new Map<string, Set<string>>();
+  const incomingBeforeBaselineByFolder = new Map<string, Set<string>>();
+  const outgoingBeforeBaselineByFolder = new Map<string, Set<string>>();
+  const processedByFolder = new Map<string, { saisie: Set<string>; association: Set<string> }>();
+  const normalizePath = (value: string | null | undefined) => (value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  for (const event of movementEvents) {
+    if (event.occurredAt < dashboard.dailyKpis.dayStart) continue;
+    const messageKey = event.messageId || event.internetMessageId;
+    if (!messageKey) continue;
 
-  // BOM UTF-8 pour une ouverture propre dans Excel en français
-  const csv = `\uFEFF${headers.map(escapeCsvCell).join(';')}\r\n${rows.join('\r\n')}\r\n`;
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    if (event.eventType === 'new_message' || event.eventType === 'message_moved') {
+      if (event.toFolderPath) {
+        const incomingKey = `${event.mailboxId ?? ''}\u0000${event.toFolderPath}`;
+        const incoming = incomingByFolder.get(incomingKey) ?? new Set<string>();
+        incoming.add(messageKey);
+        incomingByFolder.set(incomingKey, incoming);
+        // Le premier snapshot peut être postérieur à minuit. On reconstitue
+        // le stock de début de journée en neutralisant les entrées déjà
+        // intégrées dans ce snapshot.
+        const folder = dashboard.dailyKpis.byFolder.find(
+          (item) => item.mailboxId === event.mailboxId && item.folderPath === event.toFolderPath,
+        );
+        if (folder?.baselineAt && event.occurredAt < folder.baselineAt) {
+          const beforeBaseline = incomingBeforeBaselineByFolder.get(incomingKey) ?? new Set<string>();
+          beforeBaseline.add(messageKey);
+          incomingBeforeBaselineByFolder.set(incomingKey, beforeBaseline);
+        }
+      }
+    }
+    if (event.eventType !== 'message_moved' || !event.fromFolderPath || !event.toFolderPath) continue;
+    const sourceKey = `${event.mailboxId ?? ''}\u0000${event.fromFolderPath}`;
+    const sourceFolder = dashboard.dailyKpis.byFolder.find(
+      (item) => item.mailboxId === event.mailboxId && item.folderPath === event.fromFolderPath,
+    );
+    if (sourceFolder?.baselineAt && event.occurredAt < sourceFolder.baselineAt) {
+      const beforeBaseline = outgoingBeforeBaselineByFolder.get(sourceKey) ?? new Set<string>();
+      beforeBaseline.add(messageKey);
+      outgoingBeforeBaselineByFolder.set(sourceKey, beforeBaseline);
+    }
+
+    const source = normalizePath(event.fromFolderPath);
+    const destination = normalizePath(event.toFolderPath);
+    const isSaisieFlow = /a\s+saisir|to\s+process|pending.*(entry|input)/.test(source)
+      && /trait|saisi|processed|completed/.test(destination);
+    const isAssociationFlow = /a\s+associer|to\s+associate|pending.*associ/.test(source)
+      && /associ/.test(destination);
+    if (!isSaisieFlow && !isAssociationFlow) continue;
+    const key = `${event.mailboxId ?? ''}\u0000${event.toFolderPath}`;
+    const counts = processedByFolder.get(key) ?? { saisie: new Set<string>(), association: new Set<string>() };
+    if (isSaisieFlow) counts.saisie.add(messageKey);
+    if (isAssociationFlow) counts.association.add(messageKey);
+    processedByFolder.set(key, counts);
+  }
+
+  const countHeaders = [
+    'Entreprise', 'Boîte mail', 'Dossier détecté automatiquement',
+    'Stock au départ', 'Entrés depuis', 'Mails saisis', 'Mails associés',
+    'Total mails traités (uniques)', 'Stock actuel', 'Sortis du dossier',
+    'Date du stock de départ (ISO)',
+  ];
+  const countRows = dashboard.dailyKpis.byFolder.map((folder) => {
+    const key = `${folder.mailboxId}\u0000${folder.folderPath}`;
+    const counts = processedByFolder.get(key);
+    const saisie = counts?.saisie.size ?? 0;
+    const association = counts?.association.size ?? 0;
+    const uniqueTotal = new Set([...(counts?.saisie ?? []), ...(counts?.association ?? [])]).size;
+    const incoming = incomingByFolder.get(key)?.size ?? 0;
+    const enteredBeforeBaseline = incomingBeforeBaselineByFolder.get(key)?.size ?? 0;
+    const exitedBeforeBaseline = outgoingBeforeBaselineByFolder.get(key)?.size ?? 0;
+    const startOfDayCount = Math.max(0, folder.startCount - enteredBeforeBaseline + exitedBeforeBaseline);
+    const exited = Math.max(0, startOfDayCount + incoming - folder.currentCount);
+    return [
+      folder.companyName,
+      folder.mailboxEmail,
+      folder.folderPath,
+      startOfDayCount,
+      incoming,
+      saisie,
+      association,
+      uniqueTotal,
+      folder.currentCount,
+      exited,
+      folder.baselineAt,
+    ];
+  });
+
+  const workbook = createXlsxWorkbook([
+    { name: 'Historique', rows: [historyHeaders, ...historyRows] },
+    { name: 'Comptages', rows: [countHeaders, ...countRows] },
+  ]);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader(
     'Content-Disposition',
-    `attachment; filename="tlmail-historique-${origin}-${new Date().toISOString().slice(0, 10)}.csv"`,
+    `attachment; filename="tlmail-export-${origin}-${new Date().toISOString().slice(0, 10)}.xlsx"`,
   );
-  res.send(csv);
+  res.end(workbook);
 });
 
 app.get('/api/agents', requireUser, async (req, res) => {

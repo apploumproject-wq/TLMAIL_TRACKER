@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Download } from 'lucide-react';
-import { apiRequest, downloadAuthenticatedCsv } from '../lib/api';
+import { apiRequest, downloadAuthenticatedFile } from '../lib/api';
 import {
   EVENT_TYPE_LABELS,
   RECONCILIATION_LABELS,
@@ -77,23 +77,26 @@ export function HistoryView({ origin }: HistoryViewProps) {
     void loadData();
   }, [loadData]);
 
-  const handleExportCsv = async () => {
+  const handleExportExcel = async () => {
     setExporting(true);
     setError(null);
     try {
       const qs = new URLSearchParams({ origin });
+      const localDayStart = new Date();
+      localDayStart.setHours(0, 0, 0, 0);
+      qs.set('dayStart', localDayStart.toISOString());
       if (companyId) qs.set('companyId', companyId);
       if (mailboxId) qs.set('mailboxId', mailboxId);
       if (periodDays) qs.set('periodDays', String(periodDays));
       if (eventType) qs.set('eventType', eventType);
       if (search.trim()) qs.set('search', search.trim());
 
-      await downloadAuthenticatedCsv(
+      await downloadAuthenticatedFile(
         `/api/events/export?${qs.toString()}`,
-        `tlmail-historique-${origin}-${new Date().toISOString().slice(0, 10)}.csv`,
+        `tlmail-export-${origin}-${new Date().toISOString().slice(0, 10)}.xlsx`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Exportation CSV impossible.');
+      setError(err instanceof Error ? err.message : 'Exportation Excel impossible.');
     } finally {
       setExporting(false);
     }
@@ -112,12 +115,12 @@ export function HistoryView({ origin }: HistoryViewProps) {
         </div>
         <button
           type="button"
-          onClick={() => void handleExportCsv()}
+          onClick={() => void handleExportExcel()}
           disabled={exporting || events.length === 0}
           className="h-9 px-4 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-4 h-4" />
-          <span>{exporting ? 'Export...' : 'Exporter en CSV'}</span>
+          <span>{exporting ? 'Export...' : 'Exporter en Excel'}</span>
         </button>
       </div>
 
