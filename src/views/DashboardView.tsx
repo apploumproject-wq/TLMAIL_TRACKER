@@ -369,7 +369,7 @@ export function DashboardView({
             </div>
             <p className="text-xs text-slate-500">Données actualisées : {formatDateTime(data.generatedAt)}</p>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
             <div className="bg-white border border-slate-200 rounded-xl p-4">
               <p className="text-xs font-medium text-slate-500">Arrivés dans les files</p>
               <p className="mt-2 text-3xl font-semibold font-mono tabular-nums text-blue-700">{formatNumber(data.dailyKpis.arrivedInQueues)}</p>
@@ -384,11 +384,6 @@ export function DashboardView({
               <p className="text-xs font-medium text-slate-500">Encore en attente</p>
               <p className="mt-2 text-3xl font-semibold font-mono tabular-nums text-amber-700">{formatNumber(data.dailyKpis.waitingInQueues)}</p>
               <p className="mt-1 text-xs text-slate-500">Présents actuellement dans les deux files</p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <p className="text-xs font-medium text-slate-500">Taux de traitement du jour</p>
-              <p className="mt-2 text-3xl font-semibold font-mono tabular-nums text-slate-900">{data.dailyKpis.arrivedInQueues > 0 ? Math.round((data.dailyKpis.treatedToday / data.dailyKpis.arrivedInQueues) * 100) : 0}%</p>
-              <p className="mt-1 text-xs text-slate-500">Traités ÷ arrivés dans les files</p>
             </div>
           </div>
         </section>
