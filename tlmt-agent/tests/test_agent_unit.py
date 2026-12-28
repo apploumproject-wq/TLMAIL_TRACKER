@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,6 +23,13 @@ from tlmt_agent.models import DetectedFolder, ObservedMessageMeta, ServerConfig,
 from tlmt_agent.reconciliation import reconcile_mailbox_scan
 from tlmt_agent.security import SecretStorageError, protect_secret
 from tlmt_agent.sync_engine import SyncEngine
+from tlmt_agent.outlook_reader import OutlookClassicReader
+
+
+def _future_received_at(days: int = 1) -> str:
+    """Date future stable pour tester un nouveau message après la baseline réelle."""
+    value = datetime.now(timezone.utc) + timedelta(days=days)
+    return value.isoformat().replace("+00:00", "Z")
 
 
 class TestWindowsAutoStart(unittest.TestCase):
@@ -327,7 +336,7 @@ class TestTLMTAgentUnit(unittest.TestCase):
         store.messages[1].folder_path = "Boîte de réception/03 - Demandes traitées"
         store.messages[1].entry_id = "E2-NEW-AFTER-MOVE"
         store.messages.append(
-            FakeMessage("<m3@avr>", "SK3", "E3", "2026-12-25T10:00:00Z", "Boîte de réception")
+            FakeMessage("<m3@avr>", "SK3", "E3", _future_received_at(), "Boîte de réception")
         )
         r3 = engine.run_sync_cycle()
         self.assertEqual(r3["messagesExamined"], 3)
@@ -543,7 +552,7 @@ class TestTLMTAgentUnit(unittest.TestCase):
         # Scan intermédiaire : l'événement est durablement mis en file SQLite,
         # sans requête de transmission au serveur.
         store.messages.append(
-            FakeMessage("<five-minute@avr>", "SK-5M", "E-5M", "2026-12-25T10:00:00Z", "Boîte de réception")
+            FakeMessage("<five-minute@avr>", "SK-5M", "E-5M", _future_received_at(), "Boîte de réception")
         )
         scanned = engine.run_sync_cycle(upload_to_server=False)
         self.assertEqual(scanned["newMessages"], 1)
@@ -594,7 +603,7 @@ class TestTLMTAgentUnit(unittest.TestCase):
         # Coupure réseau : nouveau message conservé en file SQLite locale
         api.online = False
         store.messages.append(
-            FakeMessage("<m-offline@avr>", "SKO", "EO", "2026-12-25T11:00:00Z", "Boîte de réception")
+            FakeMessage("<m-offline@avr>", "SKO", "EO", _future_received_at(), "Boîte de réception")
         )
         r_off = engine.run_sync_cycle()
         self.assertTrue(r_off["offline"])
@@ -744,6 +753,93 @@ class TestTLMTAgentUnit(unittest.TestCase):
         if sys.platform != "win32":
             with self.assertRaises(SecretStorageError):
                 protect_secret("tlm_ag_demo", allow_test_fallback=False)
+
+
+class TestOutlookMetadataFallback(unittest.TestCase):
+    def test_exchange_sender_and_subject_are_recovered_without_reading_body(self) -> None:
+        class ExchangeUser:
+            PrimarySmtpAddress = "Client.Example@Example.fr"
+
+        class Sender:
+            def GetExchangeUser(self):
+                return ExchangeUser()
+
+        class Item:
+            SenderEmailAddress = "/O=ORG/OU=EXCHANGE/CN=RECIPIENTS/CN=CLIENT"
+            Subject = "  Demande de dépannage  "
+            ReceivedTime = "2026-12-23T10:15:00Z"
+
+            def __init__(self):
+                self.Sender = Sender()
+
+        class Namespace:
+            def __init__(self):
+                self.calls = 0
+
+            def GetItemFromID(self, entry_id, store_id):
+                self.calls += 1
+                self.args = (entry_id, store_id)
+                return Item()
+
+        reader = OutlookClassicReader()
+        reader._namespace = Namespace()
+        sender, subject, received = reader._read_item_metadata_fallback("ENTRY-1", "STORE-1")
+        # Le scan suivant réutilise le résultat sans nouvel appel COM.
+        cached = reader._read_item_metadata_fallback("ENTRY-1", "STORE-1")
+
+        self.assertEqual(cached, (sender, subject, received))
+        self.assertEqual(reader._namespace.calls, 1)
+        self.assertEqual(sender, "client.example@example.fr")
+        self.assertEqual(subject, "Demande de dépannage")
+        self.assertEqual(received, "2026-12-23T10:15:00Z")
+        self.assertEqual(reader._namespace.args, ("ENTRY-1", "STORE-1"))
+
+    def test_partial_metadata_cache_retries_missing_received_time_after_ttl(self) -> None:
+        class Item:
+            SenderEmailAddress = "client@example.fr"
+            Subject = "Facture"
+            ReceivedTime = "2026-12-23T10:15:00Z"
+
+        class Namespace:
+            def __init__(self):
+                self.calls = 0
+
+            def GetItemFromID(self, entry_id, store_id):
+                self.calls += 1
+                return Item()
+
+        reader = OutlookClassicReader()
+        reader._namespace = Namespace()
+        reader._metadata_fallback_cache[("STORE-1", "ENTRY-1")] = (
+            time.monotonic() - 31 * 60,
+            ("client@example.fr", "Facture", None),
+        )
+
+        values = reader._read_item_metadata_fallback("ENTRY-1", "STORE-1")
+
+        self.assertEqual(reader._namespace.calls, 1)
+        self.assertEqual(values, ("client@example.fr", "Facture", "2026-12-23T10:15:00Z"))
+
+    def test_backfill_version_two_retries_existing_installations_once(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = AgentConfig(
+                server_url="https://tracking.example.fr",
+                installation_id="backfill-version-test",
+                display_name="PC-TEST",
+                data_dir=temp_dir,
+            )
+            db = LocalDatabase(config.db_path, allow_test_secret_fallback=True)
+            try:
+                db.mark_metadata_backfill_completed(
+                    "avrplomberie@avrplomberie.fr", "2026-12-24T10:00:00Z", version=1
+                )
+                self.assertFalse(db.is_metadata_backfill_completed("avrplomberie@avrplomberie.fr"))
+                db.mark_metadata_backfill_completed(
+                    "avrplomberie@avrplomberie.fr", "2026-12-24T11:00:00Z", version=2
+                )
+                self.assertTrue(db.is_metadata_backfill_completed("avrplomberie@avrplomberie.fr"))
+            finally:
+                db.close()
 
 
 if __name__ == "__main__":

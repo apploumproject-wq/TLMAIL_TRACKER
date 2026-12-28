@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import platform
 import re
+import time
 from datetime import datetime, timezone
 from typing import Optional, Protocol
 
@@ -67,6 +68,7 @@ class OutlookBackend(Protocol):
     def list_mailboxes(self, *, include_archives: bool = False) -> list[DetectedMailbox]: ...
 
     def discover_folders(self, mailbox: DetectedMailbox) -> list[DetectedFolder]: ...
+
 
     def scan_folder_messages(
         self,
@@ -133,6 +135,11 @@ class OutlookClassicReader:
         self._outlook = None
         self._namespace = None
         self._folder_cache: dict[tuple[str, str], object] = {}
+        # Cache local pour éviter une relecture COM de chaque message à chaque scan de 5 min.
+        # Les résultats complets restent en cache ; les résultats partiels sont retentés après 30 min.
+        self._metadata_fallback_cache: dict[
+            tuple[str, str], tuple[float, tuple[Optional[str], Optional[str], Optional[str]]]
+        ] = {}
 
     def _ensure_com(self) -> None:
         if platform.system() != "Windows":
@@ -177,6 +184,7 @@ class OutlookClassicReader:
     def release(self) -> None:
         """Libère proprement les références COM dans le même thread STA."""
         self._folder_cache.clear()
+        self._metadata_fallback_cache.clear()
         self._namespace = None
         self._outlook = None
         if self._com_initialized and self._pythoncom is not None:
@@ -400,6 +408,75 @@ class OutlookClassicReader:
             raise OutlookUnavailableError(f"Dossier Outlook introuvable : {folder.full_path}")
         return resolved
 
+    def _read_item_metadata_fallback(
+        self, entry_id: Optional[str], store_id: Optional[str]
+    ) -> tuple[Optional[str], Optional[str], Optional[str]]:
+        """Complète les champs absents de GetTable sans lire le corps ni les pièces jointes."""
+        if not entry_id or not store_id or self._namespace is None:
+            return None, None, None
+        cache_key = (str(store_id), str(entry_id))
+        now = time.monotonic()
+        cached = self._metadata_fallback_cache.get(cache_key)
+        if cached is not None:
+            cached_at, cached_values = cached
+            if all(cached_values) or now - cached_at < 30 * 60:
+                return cached_values
+        try:
+            item = self._namespace.GetItemFromID(entry_id, store_id)
+        except Exception as exc:
+            self._logger.debug("Lecture MAPI détaillée indisponible pour un message : %s", exc)
+            self._metadata_fallback_cache[cache_key] = (now, (None, None, None))
+            return None, None, None
+
+        accessor = getattr(item, "PropertyAccessor", None)
+        sender_email = None
+        if accessor is not None:
+            for prop in (PR_SENDER_SMTP_ADDRESS, PR_SENDER_EMAIL_ADDRESS):
+                try:
+                    sender_email = _extract_email_if_valid(accessor.GetProperty(prop))
+                except Exception:
+                    continue
+                if sender_email:
+                    break
+        if not sender_email:
+            try:
+                sender_email = _extract_email_if_valid(getattr(item, "SenderEmailAddress", None))
+            except Exception:
+                pass
+        if not sender_email:
+            try:
+                sender = getattr(item, "Sender", None)
+                exchange_user = sender.GetExchangeUser() if sender is not None else None
+                if exchange_user is not None:
+                    sender_email = _extract_email_if_valid(
+                        getattr(exchange_user, "PrimarySmtpAddress", None)
+                    )
+            except Exception:
+                pass
+
+        subject = None
+        try:
+            subject = str(getattr(item, "Subject", None) or "").strip()[:998] or None
+        except Exception:
+            pass
+        if not subject and accessor is not None:
+            try:
+                subject = str(accessor.GetProperty(PR_SUBJECT) or "").strip()[:998] or None
+            except Exception:
+                pass
+
+        received_at = None
+        try:
+            received_at = _format_iso_utc(getattr(item, "ReceivedTime", None))
+        except Exception:
+            pass
+        values = (sender_email, subject, received_at)
+        self._metadata_fallback_cache[cache_key] = (now, values)
+        # Borne la mémoire du cache sur les boîtes volumineuses (ordre d'insertion FIFO).
+        if len(self._metadata_fallback_cache) > 5000:
+            self._metadata_fallback_cache.pop(next(iter(self._metadata_fallback_cache)))
+        return values
+
     def scan_folder_messages(
         self,
         mailbox: DetectedMailbox,
@@ -450,6 +527,17 @@ class OutlookClassicReader:
                     if not sender_email and len(row) > 7 and row[7]:
                         sender_email = _extract_email_if_valid(str(row[7]))
                     subject = str(row[8]).strip()[:998] if len(row) > 8 and row[8] else None
+
+                    # GetTable reste le chemin rapide. On ne relit un élément MAPI
+                    # individuellement que si l'expéditeur, l'objet ou la date de réception manque.
+                    # Aucun corps ni aucune pièce jointe n'est lu.
+                    if not sender_email or not subject or not received_at:
+                        fallback_sender, fallback_subject, fallback_received = self._read_item_metadata_fallback(
+                            entry_id, row_store_id or mailbox.store_id
+                        )
+                        sender_email = sender_email or fallback_sender
+                        subject = subject or fallback_subject
+                        received_at = received_at or fallback_received
 
                     fp = compute_message_fingerprint(
                         email,
