@@ -873,6 +873,7 @@ app.get('/api/events/export', requireUser, async (req, res) => {
     companyId,
     mailboxId,
     periodDays: 1,
+    dayStart: typeof req.query.dayStart === 'string' ? req.query.dayStart : undefined,
   });
   const movementEvents = await repo.listEvents({
     origin,
