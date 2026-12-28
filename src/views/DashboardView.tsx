@@ -381,8 +381,8 @@ export function DashboardView({
                   <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500">Dossier</th>
                   <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500">Boîte mail</th>
                   <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Passés depuis ce matin</th>
-                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Encore présents</th>
-                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Sortis du dossier</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Encore présents (dernière sync)</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Traités / sortis du dossier</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -409,7 +409,7 @@ export function DashboardView({
             </table>
           </div>
           <p className="text-xs text-slate-500">
-            « Sortis du dossier » = mails passés dans le dossier depuis ce matin moins ceux qui y sont encore à l'instant.
+            « Traités / sortis » = mails entrés dans ce dossier depuis ce matin moins ceux qui y sont encore présents à la dernière synchronisation Outlook.
           </p>
         </section>
       )}
