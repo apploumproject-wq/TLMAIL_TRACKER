@@ -2001,13 +2001,14 @@ export class TrackingRepository {
          baseline.message_count AS start_count,
          baseline.captured_at AS baseline_at,
          COALESCE((
-           SELECT COUNT(*)
+           SELECT COUNT(DISTINCT e.message_id)
            FROM events e
            WHERE e.mailbox_id = f.mailbox_id
              AND e.to_folder_path = f.full_path
              AND e.data_origin = ?
              AND e.occurred_at > baseline.captured_at
-             AND e.event_type IN ('new_message', 'message_moved', 'message_detected')
+             AND e.message_id IS NOT NULL
+             AND e.event_type IN ('new_message', 'message_moved')
          ), 0) AS incoming_today,
          f.current_message_count AS current_count
        FROM folders f
