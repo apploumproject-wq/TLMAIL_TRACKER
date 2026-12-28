@@ -82,6 +82,7 @@ export interface DashboardFilter {
   folderId?: string;
   eventType?: EventType;
   periodDays?: number;
+  dayStart?: string;
 }
 
 export interface EventFilter {
@@ -1950,6 +1951,58 @@ export class TrackingRepository {
     }
     const eventWhere = `WHERE ${eventWhereParts.join(' AND ')}`;
 
+    // KPI opérationnels du jour : les arrivées et traitements sont comptés par message unique,
+    // à partir des événements réellement enregistrés. Le jour de référence vient du fuseau du navigateur.
+    const dayStart = filter.dayStart && Number.isFinite(Date.parse(filter.dayStart))
+      ? new Date(filter.dayStart).toISOString()
+      : new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString();
+    const dailyEventFilters = ['e.data_origin = ?', 'e.occurred_at >= ?'];
+    const dailyParams: SqlParam[] = [filter.origin, dayStart];
+    if (filter.companyId) {
+      dailyEventFilters.push('e.company_id = ?');
+      dailyParams.push(filter.companyId);
+    }
+    if (filter.mailboxId) {
+      dailyEventFilters.push('e.mailbox_id = ?');
+      dailyParams.push(filter.mailboxId);
+    }
+    const dailyBase = dailyEventFilters.join(' AND ');
+    const queueTarget = "(e.to_folder_path LIKE '%/À saisir' OR e.to_folder_path LIKE '%/à saisir' OR e.to_folder_path LIKE '%/A saisir' OR e.to_folder_path LIKE '%/a saisir' OR e.to_folder_path LIKE 'À saisir' OR e.to_folder_path LIKE 'à saisir' OR e.to_folder_path LIKE 'A saisir' OR e.to_folder_path LIKE 'a saisir' OR e.to_folder_path LIKE '%/À associer' OR e.to_folder_path LIKE '%/à associer' OR e.to_folder_path LIKE '%/A associer' OR e.to_folder_path LIKE '%/a associer' OR e.to_folder_path LIKE 'À associer' OR e.to_folder_path LIKE 'à associer' OR e.to_folder_path LIKE 'A associer' OR e.to_folder_path LIKE 'a associer')";
+    const treatedTarget = "(e.to_folder_path LIKE '%/03 - Demandes traitées' OR e.to_folder_path LIKE '%/03 - Demandes Traitées' OR e.to_folder_path LIKE '%/03 - Demandes TRAITÉES' OR e.to_folder_path LIKE '%/03 - Demandes traitees' OR e.to_folder_path LIKE '03 - Demandes traitées' OR e.to_folder_path LIKE '03 - Demandes Traitées' OR e.to_folder_path LIKE '03 - Demandes TRAITÉES' OR e.to_folder_path LIKE '03 - Demandes traitees')";
+    const [arrivedTodayRow, treatedTodayRow, waitingTodayRow] = await Promise.all([
+      this.db.get<{ cnt: number }>(
+        `SELECT COUNT(DISTINCT e.message_id) AS cnt FROM events e
+         WHERE ${dailyBase} AND e.message_id IS NOT NULL
+           AND e.event_type IN ('new_message', 'message_moved') AND ${queueTarget}`,
+        dailyParams,
+      ),
+      this.db.get<{ cnt: number }>(
+        `SELECT COUNT(DISTINCT e.message_id) AS cnt FROM events e
+         WHERE ${dailyBase} AND e.message_id IS NOT NULL
+           AND e.event_type = 'message_moved' AND ${treatedTarget}`,
+        dailyParams,
+      ),
+      (() => {
+        const waitingParams: SqlParam[] = [filter.origin];
+        let waitingFilters = "tm.data_origin = ? AND tm.is_present = 1 AND m.monitoring_enabled = 1 AND f.is_monitored = 1 AND f.name IN ('À saisir', 'à saisir', 'A saisir', 'a saisir', 'À associer', 'à associer', 'A associer', 'a associer')";
+        if (filter.companyId) {
+          waitingFilters += ' AND m.company_id = ?';
+          waitingParams.push(filter.companyId);
+        }
+        if (filter.mailboxId) {
+          waitingFilters += ' AND tm.mailbox_id = ?';
+          waitingParams.push(filter.mailboxId);
+        }
+        return this.db.get<{ cnt: number }>(
+          `SELECT COUNT(DISTINCT tm.id) AS cnt FROM tracked_messages tm
+           JOIN folders f ON f.id = tm.current_folder_id
+           JOIN mailboxes m ON m.id = tm.mailbox_id
+           WHERE ${waitingFilters}`,
+          waitingParams,
+        );
+      })(),
+    ]);
+
     const [eventSummaryRows, timelineRows, recentEvents, trackedCountRow] = await Promise.all([
       this.db.all<{ event_type: EventType; cnt: number }>(
         `SELECT e.event_type, COUNT(*) AS cnt FROM events e ${eventWhere} GROUP BY e.event_type`,
@@ -2078,6 +2131,12 @@ export class TrackingRepository {
     return {
       origin: filter.origin,
       generatedAt: new Date().toISOString(),
+      dailyKpis: {
+        dayStart,
+        arrivedInQueues: Number(arrivedTodayRow?.cnt ?? 0),
+        treatedToday: Number(treatedTodayRow?.cnt ?? 0),
+        waitingInQueues: Number(waitingTodayRow?.cnt ?? 0),
+      },
       kpis: {
         activeCompanies: filteredCompanies.filter((c) => c.isActive).length,
         totalCompanies: filteredCompanies.length,
