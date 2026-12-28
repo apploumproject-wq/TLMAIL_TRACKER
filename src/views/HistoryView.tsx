@@ -88,7 +88,7 @@ export function HistoryView({ origin }: HistoryViewProps) {
       if (eventType) qs.set('eventType', eventType);
       if (search.trim()) qs.set('search', search.trim());
 
-      await downloadAuthenticatedCsv(
+      await downloadAuthenticatedFile(
         `/api/events/export?${qs.toString()}`,
         `tlmail-export-${origin}-${new Date().toISOString().slice(0, 10)}.xlsx`,
       );
@@ -112,7 +112,7 @@ export function HistoryView({ origin }: HistoryViewProps) {
         </div>
         <button
           type="button"
-          onClick={() => void handleExportCsv()}
+          onClick={() => void handleExportExcel()}
           disabled={exporting || events.length === 0}
           className="h-9 px-4 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
