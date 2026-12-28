@@ -314,6 +314,53 @@ async function run() {
   assert.equal(dashAll.kpis.movedMessagesInPeriod, 2);
   assert.equal(dashAll.kpis.totalEventsInPeriod, 9); // 3 new + 2 moved + 4 sync_completed (s1, s2, s2Replay, s3)
 
+  // Cycle A -> B -> A : un même message ne doit compter qu'une seule entrée unique par dossier,
+  // même s'il revient dans le dossier après en être ressorti. La baseline reste celle de s1.
+  const t5 = new Date(Date.parse(t4) + 1_000).toISOString();
+  const t6 = new Date(Date.parse(t4) + 2_000).toISOString();
+  await repo.processSync(authAgent, {
+    idempotencyKey: 'batch-4-return-inbox',
+    mailboxEmail: 'avrplomberie@avrplomberie.fr',
+    syncedAt: t5,
+    folders: [
+      { fullPath: 'Boîte de réception', messageCount: 2 },
+      { fullPath: 'Boîte de réception/01 - Demandes à saisir', messageCount: 0 },
+      { fullPath: 'Boîte de réception/03 - Demandes traitées', messageCount: 0 },
+    ],
+    movedMessages: [{
+      internetMessageId: '<msg-001@client.fr>',
+      entryId: 'ENTRY-1D',
+      fromFolderPath: 'Boîte de réception/03 - Demandes traitées',
+      toFolderPath: 'Boîte de réception',
+      movedAt: t5,
+    }],
+  });
+  await repo.processSync(authAgent, {
+    idempotencyKey: 'batch-5-return-folder03',
+    mailboxEmail: 'avrplomberie@avrplomberie.fr',
+    syncedAt: t6,
+    folders: [
+      { fullPath: 'Boîte de réception', messageCount: 1 },
+      { fullPath: 'Boîte de réception/01 - Demandes à saisir', messageCount: 0 },
+      { fullPath: 'Boîte de réception/03 - Demandes traitées', messageCount: 1 },
+    ],
+    movedMessages: [{
+      internetMessageId: '<msg-001@client.fr>',
+      entryId: 'ENTRY-1E',
+      fromFolderPath: 'Boîte de réception',
+      toFolderPath: 'Boîte de réception/03 - Demandes traitées',
+      movedAt: t6,
+    }],
+  });
+  const dashAfterReturn = await repo.getDashboardData({ origin: 'real', periodDays: 7 });
+  const returnByPath = new Map(dashAfterReturn.dailyKpis.byFolder.map((row) => [row.folderPath, row]));
+  assert.equal(returnByPath.get('Boîte de réception')?.startCount, 2, 'La baseline Inbox ne doit pas être remplacée par les syncs suivantes');
+  assert.equal(returnByPath.get('Boîte de réception')?.incomingToday, 2, 'Inbox compte deux messages uniques entrés, pas trois passages');
+  assert.equal(returnByPath.get('Boîte de réception/03 - Demandes traitées')?.startCount, 0);
+  assert.equal(returnByPath.get('Boîte de réception/03 - Demandes traitées')?.incomingToday, 1, 'Le retour du même message ne doit pas être recompté dans 03');
+  assert.equal(returnByPath.get('Boîte de réception/03 - Demandes traitées')?.currentCount, 1);
+  console.log('[OK] 7. Cycle A -> B -> A : entrées uniques par dossier et baseline stable');
+
   // Filtrer par Boîte de réception de mbMain ne doit PAS inclure les compteurs/événements de mbContact
   const dashInboxMain = await repo.getDashboardData({ origin: 'real', folderId: inboxMain.id, periodDays: 7 });
   assert.equal(dashInboxMain.dailyKpis.byFolder.length, 1, 'Le KPI journalier doit respecter le filtre dossier');
@@ -372,7 +419,7 @@ async function run() {
   assert.equal(afterRestartDash.kpis.totalCompanies, 1);
   assert.equal(afterRestartDash.kpis.totalMessagesCurrent, 3);
   assert.equal(afterRestartDash.kpis.newMessagesInPeriod, 3);
-  assert.equal(afterRestartDash.kpis.movedMessagesInPeriod, 2);
+  assert.equal(afterRestartDash.kpis.movedMessagesInPeriod, 4);
   const afterRestartDemo = await repo.getDashboardData({ origin: 'demo', periodDays: 7 });
   assert.equal(afterRestartDemo.kpis.totalCompanies, 0);
   await db.close();
