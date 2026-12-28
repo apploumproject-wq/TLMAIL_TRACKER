@@ -1816,7 +1816,7 @@ export class TrackingRepository {
       params.push(pattern, pattern, pattern, pattern, pattern);
     }
 
-    const limit = Math.min(Math.max(filter.limit ?? 100, 1), 1000);
+    const limit = Math.min(Math.max(filter.limit ?? 100, 1), 50000);
     params.push(limit);
 
     const rows = await this.db.all<{
