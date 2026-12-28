@@ -1152,6 +1152,23 @@ export class TrackingRepository {
       );
       foldersUpdatedCount = payload.folders?.length ?? 0;
 
+      // Snapshot des stocks Outlook à chaque synchronisation. Le premier snapshot
+      // de la journée sert de point de départ stable pour les indicateurs par dossier.
+      const snapshotFolders = await this.db.all<{
+        id: string;
+        current_message_count: number;
+      }>(
+        'SELECT id, current_message_count FROM folders WHERE mailbox_id = ? AND is_monitored = 1',
+        [mailbox.id],
+      );
+      for (const folder of snapshotFolders) {
+        await this.db.run(
+          `INSERT INTO folder_count_snapshots (id, mailbox_id, folder_id, message_count, captured_at, data_origin)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [generateId('fcs'), mailbox.id, folder.id, Number(folder.current_message_count ?? 0), syncedAt, agent.dataOrigin],
+        );
+      }
+
       const ensureFolder = async (rawPath: string) => {
         const normalized = normalizeFolderPath(rawPath);
         const existing = folderCache.get(normalized);
@@ -1974,8 +1991,10 @@ export class TrackingRepository {
       mailbox_id: string;
       mailbox_email: string;
       company_name: string;
-      entered_today: number;
-      remaining_now: number;
+      start_count: number;
+      incoming_today: number;
+      current_count: number;
+      baseline_at: string;
     }>(
       `SELECT
          f.id AS folder_id,
@@ -1984,26 +2003,43 @@ export class TrackingRepository {
          m.id AS mailbox_id,
          m.email AS mailbox_email,
          c.name AS company_name,
-         COUNT(DISTINCT e.message_id) AS entered_today,
-         COUNT(DISTINCT CASE
-           WHEN tm.is_present = 1 AND tm.current_folder_id = f.id THEN e.message_id
-         END) AS remaining_now
-       FROM events e
-       JOIN folders f
-         ON f.mailbox_id = e.mailbox_id
-        AND f.full_path = e.to_folder_path
-        AND f.is_monitored = 1
-       JOIN mailboxes m ON m.id = e.mailbox_id
+         baseline.message_count AS start_count,
+         baseline.captured_at AS baseline_at,
+         COALESCE((
+           SELECT COUNT(*)
+           FROM events e
+           WHERE e.mailbox_id = f.mailbox_id
+             AND e.to_folder_path = f.full_path
+             AND e.data_origin = ?
+             AND e.occurred_at > baseline.captured_at
+             AND e.event_type IN ('new_message', 'message_moved', 'message_detected')
+         ), 0) AS incoming_today,
+         f.current_message_count AS current_count
+       FROM folders f
+       JOIN mailboxes m ON m.id = f.mailbox_id
        JOIN companies c ON c.id = m.company_id
-       LEFT JOIN tracked_messages tm
-         ON tm.id = e.message_id
-        AND tm.mailbox_id = e.mailbox_id
-       WHERE ${dailyBase}
-         AND e.message_id IS NOT NULL
-         AND e.event_type IN ('new_message', 'message_moved')
-       GROUP BY f.id, f.name, f.full_path, m.id, m.email, c.name
-       ORDER BY entered_today DESC, f.full_path ASC`,
-      dailyParams,
+       JOIN folder_count_snapshots baseline
+         ON baseline.id = (
+           SELECT s.id
+           FROM folder_count_snapshots s
+           WHERE s.folder_id = f.id
+             AND s.mailbox_id = f.mailbox_id
+             AND s.data_origin = ?
+             AND s.captured_at >= ?
+           ORDER BY s.captured_at ASC
+           LIMIT 1
+         )
+       WHERE f.is_monitored = 1
+         AND m.monitoring_enabled = 1
+         AND f.data_origin = ?
+         AND (? IS NULL OR m.company_id = ?)
+         AND (? IS NULL OR m.id = ?)
+       ORDER BY f.current_message_count DESC, f.full_path ASC`,
+      [
+        filter.origin, filter.origin, dayStart, filter.origin,
+        filter.companyId ?? null, filter.companyId ?? null,
+        filter.mailboxId ?? null, filter.mailboxId ?? null,
+      ],
     );
     const [eventSummaryRows, timelineRows, recentEvents, trackedCountRow] = await Promise.all([
       this.db.all<{ event_type: EventType; cnt: number }>(
@@ -2136,8 +2172,9 @@ export class TrackingRepository {
       dailyKpis: {
         dayStart,
         byFolder: dailyFolderRows.map((row) => {
-          const enteredToday = Number(row.entered_today ?? 0);
-          const remainingNow = Number(row.remaining_now ?? 0);
+          const startCount = Number(row.start_count ?? 0);
+          const incomingToday = Number(row.incoming_today ?? 0);
+          const currentCount = Number(row.current_count ?? 0);
           return {
             folderId: row.folder_id,
             folderName: row.folder_name,
@@ -2145,9 +2182,11 @@ export class TrackingRepository {
             mailboxId: row.mailbox_id,
             mailboxEmail: row.mailbox_email,
             companyName: row.company_name,
-            enteredToday,
-            remainingNow,
-            processedToday: Math.max(0, enteredToday - remainingNow),
+            startCount,
+            incomingToday,
+            currentCount,
+            exitedToday: Math.max(0, startCount + incomingToday - currentCount),
+            baselineAt: row.baseline_at,
           };
         }),
       },
