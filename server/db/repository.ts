@@ -1967,42 +1967,44 @@ export class TrackingRepository {
       dailyParams.push(filter.mailboxId);
     }
     const dailyBase = dailyEventFilters.join(' AND ');
-    const queueTarget = "(e.to_folder_path LIKE '%/À saisir' OR e.to_folder_path LIKE '%/à saisir' OR e.to_folder_path LIKE '%/A saisir' OR e.to_folder_path LIKE '%/a saisir' OR e.to_folder_path LIKE 'À saisir' OR e.to_folder_path LIKE 'à saisir' OR e.to_folder_path LIKE 'A saisir' OR e.to_folder_path LIKE 'a saisir' OR e.to_folder_path LIKE '%/À associer' OR e.to_folder_path LIKE '%/à associer' OR e.to_folder_path LIKE '%/A associer' OR e.to_folder_path LIKE '%/a associer' OR e.to_folder_path LIKE 'À associer' OR e.to_folder_path LIKE 'à associer' OR e.to_folder_path LIKE 'A associer' OR e.to_folder_path LIKE 'a associer')";
-    const treatedTarget = "(e.to_folder_path LIKE '%/03 - Demandes traitées' OR e.to_folder_path LIKE '%/03 - Demandes Traitées' OR e.to_folder_path LIKE '%/03 - Demandes TRAITÉES' OR e.to_folder_path LIKE '%/03 - Demandes traitees' OR e.to_folder_path LIKE '03 - Demandes traitées' OR e.to_folder_path LIKE '03 - Demandes Traitées' OR e.to_folder_path LIKE '03 - Demandes TRAITÉES' OR e.to_folder_path LIKE '03 - Demandes traitees')";
-    const [arrivedTodayRow, treatedTodayRow, waitingTodayRow] = await Promise.all([
-      this.db.get<{ cnt: number }>(
-        `SELECT COUNT(DISTINCT e.message_id) AS cnt FROM events e
-         WHERE ${dailyBase} AND e.message_id IS NOT NULL
-           AND e.event_type IN ('new_message', 'message_moved') AND ${queueTarget}`,
-        dailyParams,
-      ),
-      this.db.get<{ cnt: number }>(
-        `SELECT COUNT(DISTINCT e.message_id) AS cnt FROM events e
-         WHERE ${dailyBase} AND e.message_id IS NOT NULL
-           AND e.event_type = 'message_moved' AND ${treatedTarget}`,
-        dailyParams,
-      ),
-      (() => {
-        const waitingParams: SqlParam[] = [filter.origin];
-        let waitingFilters = "tm.data_origin = ? AND tm.is_present = 1 AND m.monitoring_enabled = 1 AND f.is_monitored = 1 AND f.name IN ('À saisir', 'à saisir', 'A saisir', 'a saisir', 'À associer', 'à associer', 'A associer', 'a associer')";
-        if (filter.companyId) {
-          waitingFilters += ' AND m.company_id = ?';
-          waitingParams.push(filter.companyId);
-        }
-        if (filter.mailboxId) {
-          waitingFilters += ' AND tm.mailbox_id = ?';
-          waitingParams.push(filter.mailboxId);
-        }
-        return this.db.get<{ cnt: number }>(
-          `SELECT COUNT(DISTINCT tm.id) AS cnt FROM tracked_messages tm
-           JOIN folders f ON f.id = tm.current_folder_id
-           JOIN mailboxes m ON m.id = tm.mailbox_id
-           WHERE ${waitingFilters}`,
-          waitingParams,
-        );
-      })(),
-    ]);
-
+    const dailyFolderRows = await this.db.all<{
+      folder_id: string;
+      folder_name: string;
+      full_path: string;
+      mailbox_id: string;
+      mailbox_email: string;
+      company_name: string;
+      entered_today: number;
+      remaining_now: number;
+    }>(
+      `SELECT
+         f.id AS folder_id,
+         f.name AS folder_name,
+         f.full_path,
+         m.id AS mailbox_id,
+         m.email AS mailbox_email,
+         c.name AS company_name,
+         COUNT(DISTINCT e.message_id) AS entered_today,
+         COUNT(DISTINCT CASE
+           WHEN tm.is_present = 1 AND tm.current_folder_id = f.id THEN e.message_id
+         END) AS remaining_now
+       FROM events e
+       JOIN folders f
+         ON f.mailbox_id = e.mailbox_id
+        AND f.full_path = e.to_folder_path
+        AND f.is_monitored = 1
+       JOIN mailboxes m ON m.id = e.mailbox_id
+       JOIN companies c ON c.id = m.company_id
+       LEFT JOIN tracked_messages tm
+         ON tm.id = e.message_id
+        AND tm.mailbox_id = e.mailbox_id
+       WHERE ${dailyBase}
+         AND e.message_id IS NOT NULL
+         AND e.event_type IN ('new_message', 'message_moved')
+       GROUP BY f.id, f.name, f.full_path, m.id, m.email, c.name
+       ORDER BY entered_today DESC, f.full_path ASC`,
+      dailyParams,
+    );
     const [eventSummaryRows, timelineRows, recentEvents, trackedCountRow] = await Promise.all([
       this.db.all<{ event_type: EventType; cnt: number }>(
         `SELECT e.event_type, COUNT(*) AS cnt FROM events e ${eventWhere} GROUP BY e.event_type`,
@@ -2133,9 +2135,21 @@ export class TrackingRepository {
       generatedAt: new Date().toISOString(),
       dailyKpis: {
         dayStart,
-        arrivedInQueues: Number(arrivedTodayRow?.cnt ?? 0),
-        treatedToday: Number(treatedTodayRow?.cnt ?? 0),
-        waitingInQueues: Number(waitingTodayRow?.cnt ?? 0),
+        byFolder: dailyFolderRows.map((row) => {
+          const enteredToday = Number(row.entered_today ?? 0);
+          const remainingNow = Number(row.remaining_now ?? 0);
+          return {
+            folderId: row.folder_id,
+            folderName: row.folder_name,
+            folderPath: row.full_path,
+            mailboxId: row.mailbox_id,
+            mailboxEmail: row.mailbox_email,
+            companyName: row.company_name,
+            enteredToday,
+            remainingNow,
+            processedToday: Math.max(0, enteredToday - remainingNow),
+          };
+        }),
       },
       kpis: {
         activeCompanies: filteredCompanies.filter((c) => c.isActive).length,
