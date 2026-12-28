@@ -366,7 +366,7 @@ export function DashboardView({
             <div>
               <h2 className="text-base font-semibold text-slate-900">Évolution des dossiers aujourd'hui</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Point de départ : première synchronisation Outlook depuis {formatDateTime(data.dailyKpis.dayStart)}.
+                Référence : stock relevé lors de la première synchronisation Outlook réussie de la journée (après minuit, heure locale).
               </p>
             </div>
             <div className="text-right">
