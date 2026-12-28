@@ -82,9 +82,12 @@ export function DashboardView({
     setLoading(true);
     setError(null);
     try {
+      const localDayStart = new Date();
+      localDayStart.setHours(0, 0, 0, 0);
       const qs = new URLSearchParams({
         origin,
         periodDays: String(periodDays),
+        dayStart: localDayStart.toISOString(),
       });
       if (companyId) qs.set('companyId', companyId);
       if (mailboxId) qs.set('mailboxId', mailboxId);
@@ -353,6 +356,41 @@ export function DashboardView({
               </button>
             </div>
           ))}
+        </section>
+      )}
+
+      {/* Suivi opérationnel depuis le début de la journée */}
+      {data && !isEmpty && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">Activité du jour</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Depuis {formatDateTime(data.dailyKpis.dayStart)} · mails uniques, sans doublons de mouvements.</p>
+            </div>
+            <p className="text-xs text-slate-500">Données actualisées : {formatDateTime(data.generatedAt)}</p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-xs font-medium text-slate-500">Arrivés dans les files</p>
+              <p className="mt-2 text-3xl font-semibold font-mono tabular-nums text-blue-700">{formatNumber(data.dailyKpis.arrivedInQueues)}</p>
+              <p className="mt-1 text-xs text-slate-500">À saisir + À associer · uniques</p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-xs font-medium text-slate-500">Traités aujourd’hui</p>
+              <p className="mt-2 text-3xl font-semibold font-mono tabular-nums text-emerald-700">{formatNumber(data.dailyKpis.treatedToday)}</p>
+              <p className="mt-1 text-xs text-slate-500">Déplacés vers 03 - Demandes traitées</p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-xs font-medium text-slate-500">Encore en attente</p>
+              <p className="mt-2 text-3xl font-semibold font-mono tabular-nums text-amber-700">{formatNumber(data.dailyKpis.waitingInQueues)}</p>
+              <p className="mt-1 text-xs text-slate-500">Présents actuellement dans les deux files</p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <p className="text-xs font-medium text-slate-500">Taux de traitement du jour</p>
+              <p className="mt-2 text-3xl font-semibold font-mono tabular-nums text-slate-900">{data.dailyKpis.arrivedInQueues > 0 ? Math.round((data.dailyKpis.treatedToday / data.dailyKpis.arrivedInQueues) * 100) : 0}%</p>
+              <p className="mt-1 text-xs text-slate-500">Traités ÷ arrivés dans les files</p>
+            </div>
+          </div>
         </section>
       )}
 
