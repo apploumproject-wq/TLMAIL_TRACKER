@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import platform
 import re
+import time
 from datetime import datetime, timezone
 from typing import Optional, Protocol
 
@@ -134,6 +135,11 @@ class OutlookClassicReader:
         self._outlook = None
         self._namespace = None
         self._folder_cache: dict[tuple[str, str], object] = {}
+        # Cache local pour éviter une relecture COM de chaque message à chaque scan de 5 min.
+        # Les résultats complets restent en cache ; les résultats partiels sont retentés après 30 min.
+        self._metadata_fallback_cache: dict[
+            tuple[str, str], tuple[float, tuple[Optional[str], Optional[str], Optional[str]]]
+        ] = {}
 
     def _ensure_com(self) -> None:
         if platform.system() != "Windows":
@@ -178,6 +184,7 @@ class OutlookClassicReader:
     def release(self) -> None:
         """Libère proprement les références COM dans le même thread STA."""
         self._folder_cache.clear()
+        self._metadata_fallback_cache.clear()
         self._namespace = None
         self._outlook = None
         if self._com_initialized and self._pythoncom is not None:
@@ -407,10 +414,18 @@ class OutlookClassicReader:
         """Complète les champs absents de GetTable sans lire le corps ni les pièces jointes."""
         if not entry_id or not store_id or self._namespace is None:
             return None, None, None
+        cache_key = (str(store_id), str(entry_id))
+        now = time.monotonic()
+        cached = self._metadata_fallback_cache.get(cache_key)
+        if cached is not None:
+            cached_at, cached_values = cached
+            if (cached_values[0] and cached_values[1]) or now - cached_at < 30 * 60:
+                return cached_values
         try:
             item = self._namespace.GetItemFromID(entry_id, store_id)
         except Exception as exc:
             self._logger.debug("Lecture MAPI détaillée indisponible pour un message : %s", exc)
+            self._metadata_fallback_cache[cache_key] = (now, (None, None, None))
             return None, None, None
 
         accessor = getattr(item, "PropertyAccessor", None)
@@ -455,7 +470,12 @@ class OutlookClassicReader:
             received_at = _format_iso_utc(getattr(item, "ReceivedTime", None))
         except Exception:
             pass
-        return sender_email, subject, received_at
+        values = (sender_email, subject, received_at)
+        self._metadata_fallback_cache[cache_key] = (now, values)
+        # Borne la mémoire du cache sur les boîtes volumineuses (ordre d'insertion FIFO).
+        if len(self._metadata_fallback_cache) > 5000:
+            self._metadata_fallback_cache.pop(next(iter(self._metadata_fallback_cache)))
+        return values
 
     def scan_folder_messages(
         self,
