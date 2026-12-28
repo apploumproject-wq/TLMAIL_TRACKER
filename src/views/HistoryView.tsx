@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Download } from 'lucide-react';
-import { apiRequest, downloadAuthenticatedCsv } from '../lib/api';
+import { apiRequest, downloadAuthenticatedFile } from '../lib/api';
 import {
   EVENT_TYPE_LABELS,
   RECONCILIATION_LABELS,
@@ -77,7 +77,7 @@ export function HistoryView({ origin }: HistoryViewProps) {
     void loadData();
   }, [loadData]);
 
-  const handleExportCsv = async () => {
+  const handleExportExcel = async () => {
     setExporting(true);
     setError(null);
     try {
@@ -90,10 +90,10 @@ export function HistoryView({ origin }: HistoryViewProps) {
 
       await downloadAuthenticatedCsv(
         `/api/events/export?${qs.toString()}`,
-        `tlmail-historique-${origin}-${new Date().toISOString().slice(0, 10)}.csv`,
+        `tlmail-export-${origin}-${new Date().toISOString().slice(0, 10)}.xlsx`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Exportation CSV impossible.');
+      setError(err instanceof Error ? err.message : 'Exportation Excel impossible.');
     } finally {
       setExporting(false);
     }
@@ -117,7 +117,7 @@ export function HistoryView({ origin }: HistoryViewProps) {
           className="h-9 px-4 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-4 h-4" />
-          <span>{exporting ? 'Export...' : 'Exporter en CSV'}</span>
+          <span>{exporting ? 'Export...' : 'Exporter en Excel'}</span>
         </button>
       </div>
 
