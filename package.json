@@ -14,7 +14,8 @@
     "cf:db:create": "npx wrangler@latest d1 create tlmail-tracking",
     "cf:db:migrate:local": "npx wrangler@latest d1 migrations apply tlmail-tracking --local",
     "cf:db:migrate:remote": "npx wrangler@latest d1 migrations apply tlmail-tracking --remote",
-    "cf:types": "npx wrangler@latest types"
+    "cf:types": "npx wrangler@latest types",
+    "test": "tsx --test server/request-grouping.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
