@@ -883,6 +883,8 @@ app.get('/api/events/export', requireUser, async (req, res) => {
     limit: 50000,
   });
   const incomingByFolder = new Map<string, Set<string>>();
+  const incomingBeforeBaselineByFolder = new Map<string, Set<string>>();
+  const outgoingBeforeBaselineByFolder = new Map<string, Set<string>>();
   const processedByFolder = new Map<string, { saisie: Set<string>; association: Set<string> }>();
   const normalizePath = (value: string | null | undefined) => (value ?? '')
     .normalize('NFD')
@@ -899,9 +901,31 @@ app.get('/api/events/export', requireUser, async (req, res) => {
         const incoming = incomingByFolder.get(incomingKey) ?? new Set<string>();
         incoming.add(messageKey);
         incomingByFolder.set(incomingKey, incoming);
+        if (event.eventType === 'message_moved') {
+          // Le premier snapshot peut être postérieur à minuit. On reconstitue
+          // le stock de début de journée en neutralisant les mouvements déjà
+          // intégrés dans ce snapshot.
+          const folder = dashboard.dailyKpis.byFolder.find(
+            (item) => item.mailboxId === event.mailboxId && item.folderPath === event.toFolderPath,
+          );
+          if (folder?.baselineAt && event.occurredAt < folder.baselineAt) {
+            const beforeBaseline = incomingBeforeBaselineByFolder.get(incomingKey) ?? new Set<string>();
+            beforeBaseline.add(messageKey);
+            incomingBeforeBaselineByFolder.set(incomingKey, beforeBaseline);
+          }
+        }
       }
     }
     if (event.eventType !== 'message_moved' || !event.fromFolderPath || !event.toFolderPath) continue;
+    const sourceKey = `${event.mailboxId ?? ''}\u0000${event.fromFolderPath}`;
+    const sourceFolder = dashboard.dailyKpis.byFolder.find(
+      (item) => item.mailboxId === event.mailboxId && item.folderPath === event.fromFolderPath,
+    );
+    if (sourceFolder?.baselineAt && event.occurredAt < sourceFolder.baselineAt) {
+      const beforeBaseline = outgoingBeforeBaselineByFolder.get(sourceKey) ?? new Set<string>();
+      beforeBaseline.add(messageKey);
+      outgoingBeforeBaselineByFolder.set(sourceKey, beforeBaseline);
+    }
 
     const source = normalizePath(event.fromFolderPath);
     const destination = normalizePath(event.toFolderPath);
@@ -930,12 +954,15 @@ app.get('/api/events/export', requireUser, async (req, res) => {
     const association = counts?.association.size ?? 0;
     const uniqueTotal = new Set([...(counts?.saisie ?? []), ...(counts?.association ?? [])]).size;
     const incoming = incomingByFolder.get(key)?.size ?? 0;
-    const exited = Math.max(0, folder.startCount + incoming - folder.currentCount);
+    const enteredBeforeBaseline = incomingBeforeBaselineByFolder.get(key)?.size ?? 0;
+    const exitedBeforeBaseline = outgoingBeforeBaselineByFolder.get(key)?.size ?? 0;
+    const startOfDayCount = Math.max(0, folder.startCount - enteredBeforeBaseline + exitedBeforeBaseline);
+    const exited = Math.max(0, startOfDayCount + incoming - folder.currentCount);
     return [
       folder.companyName,
       folder.mailboxEmail,
       folder.folderPath,
-      folder.startCount,
+      startOfDayCount,
       incoming,
       saisie,
       association,
