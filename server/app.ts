@@ -901,18 +901,16 @@ app.get('/api/events/export', requireUser, async (req, res) => {
         const incoming = incomingByFolder.get(incomingKey) ?? new Set<string>();
         incoming.add(messageKey);
         incomingByFolder.set(incomingKey, incoming);
-        if (event.eventType === 'message_moved') {
-          // Le premier snapshot peut être postérieur à minuit. On reconstitue
-          // le stock de début de journée en neutralisant les mouvements déjà
-          // intégrés dans ce snapshot.
-          const folder = dashboard.dailyKpis.byFolder.find(
-            (item) => item.mailboxId === event.mailboxId && item.folderPath === event.toFolderPath,
-          );
-          if (folder?.baselineAt && event.occurredAt < folder.baselineAt) {
-            const beforeBaseline = incomingBeforeBaselineByFolder.get(incomingKey) ?? new Set<string>();
-            beforeBaseline.add(messageKey);
-            incomingBeforeBaselineByFolder.set(incomingKey, beforeBaseline);
-          }
+        // Le premier snapshot peut être postérieur à minuit. On reconstitue
+        // le stock de début de journée en neutralisant les entrées déjà
+        // intégrées dans ce snapshot.
+        const folder = dashboard.dailyKpis.byFolder.find(
+          (item) => item.mailboxId === event.mailboxId && item.folderPath === event.toFolderPath,
+        );
+        if (folder?.baselineAt && event.occurredAt < folder.baselineAt) {
+          const beforeBaseline = incomingBeforeBaselineByFolder.get(incomingKey) ?? new Set<string>();
+          beforeBaseline.add(messageKey);
+          incomingBeforeBaselineByFolder.set(incomingKey, beforeBaseline);
         }
       }
     }
