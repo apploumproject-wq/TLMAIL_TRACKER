@@ -82,9 +82,12 @@ export function DashboardView({
     setLoading(true);
     setError(null);
     try {
+      const localDayStart = new Date();
+      localDayStart.setHours(0, 0, 0, 0);
       const qs = new URLSearchParams({
         origin,
         periodDays: String(periodDays),
+        dayStart: localDayStart.toISOString(),
       });
       if (companyId) qs.set('companyId', companyId);
       if (mailboxId) qs.set('mailboxId', mailboxId);
@@ -356,6 +359,62 @@ export function DashboardView({
         </section>
       )}
 
+      {/* Évolution du nombre de mails par dossier */ }
+      {data && !isEmpty && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">Évolution des dossiers aujourd'hui</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Référence : stock relevé lors de la première synchronisation Outlook réussie de la journée (après minuit, heure locale).
+              </p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-slate-500">Calcul effectué : {formatDateTime(data.generatedAt)}</p>
+              <p className="text-xs text-slate-500 mt-0.5">Dernière synchronisation Outlook : {formatRelativeTime(data.kpis.lastSyncAt)}</p>
+            </div>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50">
+                <tr>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500">Dossier</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500">Boîte mail</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Au départ</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Entrés depuis</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Maintenant</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Sortis du dossier</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {data.dailyKpis.byFolder.map((folder) => (
+                  <tr key={folder.folderId}>
+                    <td className="px-4 py-3">
+                      <p className="font-medium text-slate-900">{folder.folderName}</p>
+                      <p className="text-xs text-slate-500">{folder.companyName} · {folder.folderPath}</p>
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">{folder.mailboxEmail}</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">{formatNumber(folder.startCount)}</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-blue-700">+{formatNumber(folder.incomingToday)}</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-amber-700">{formatNumber(folder.currentCount)}</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-emerald-700">{formatNumber(folder.exitedToday)}</td>
+                  </tr>
+                ))}
+                {data.dailyKpis.byFolder.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-6 text-center text-sm text-slate-500">
+                      Les premiers chiffres apparaîtront après la première synchronisation Outlook de la journée.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-slate-500">
+            « Sortis du dossier » = stock au départ + mails entrés depuis − stock actuel. Les nombres sont des volumes, pas une interprétation du travail de l'employé.
+          </p>
+        </section>
+      )}
       {/* Indicateurs clés (séparation explicite : état actuel vs période historique) */}
       {data && !isEmpty && (
         <>

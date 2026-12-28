@@ -182,6 +182,22 @@ export interface SyncRunRecord {
 export interface DashboardData {
   origin: DataOrigin;
   generatedAt: string;
+  dailyKpis: {
+    dayStart: string;
+    byFolder: Array<{
+      folderId: string;
+      folderName: string;
+      folderPath: string;
+      mailboxId: string;
+      mailboxEmail: string;
+      companyName: string;
+      startCount: number;
+      incomingToday: number;
+      currentCount: number;
+      exitedToday: number;
+      baselineAt: string;
+    }>;
+  };
   kpis: {
     activeCompanies: number;
     totalCompanies: number;

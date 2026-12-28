@@ -7,6 +7,7 @@ on:
     paths:
       - "server/**"
       - "src/**"
+      - "tests/**"
       - "worker.ts"
       - "wrangler.toml"
       - "package.json"
@@ -29,5 +30,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: TypeScript validation
         run: bun run lint
+      - name: Runtime database and audit tests
+        run: node --experimental-strip-types tests/audit_e2e.ts
       - name: Build frontend
         run: bun run build

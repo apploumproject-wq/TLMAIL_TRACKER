@@ -673,6 +673,7 @@ app.get('/api/dashboard', requireUser, async (req, res) => {
     folderId: typeof req.query.folderId === 'string' && req.query.folderId ? req.query.folderId : undefined,
     eventType: parseEventType(req.query.eventType),
     periodDays,
+    dayStart: typeof req.query.dayStart === 'string' ? req.query.dayStart : undefined,
   });
   res.json(data);
 });

@@ -82,6 +82,7 @@ export interface DashboardFilter {
   folderId?: string;
   eventType?: EventType;
   periodDays?: number;
+  dayStart?: string;
 }
 
 export interface EventFilter {
@@ -1151,6 +1152,29 @@ export class TrackingRepository {
       );
       foldersUpdatedCount = payload.folders?.length ?? 0;
 
+      // Snapshot des stocks Outlook à chaque synchronisation. Le premier snapshot
+      // de la journée sert de point de départ stable pour les indicateurs par dossier.
+      const snapshotFolders = await this.db.all<{
+        id: string;
+        current_message_count: number;
+      }>(
+        'SELECT id, current_message_count FROM folders WHERE mailbox_id = ? AND is_monitored = 1',
+        [mailbox.id],
+      );
+      for (const folder of snapshotFolders) {
+        await this.db.run(
+          `INSERT INTO folder_count_snapshots (id, mailbox_id, folder_id, message_count, captured_at, data_origin)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [generateId('fcs'), mailbox.id, folder.id, Number(folder.current_message_count ?? 0), syncedAt, agent.dataOrigin],
+        );
+      }
+      // Les relevés plus anciens ne servent plus au calcul quotidien ; conserver une semaine.
+      const snapshotRetentionCutoff = new Date(Date.parse(syncedAt) - 7 * 86_400_000).toISOString();
+      await this.db.run(
+        'DELETE FROM folder_count_snapshots WHERE mailbox_id = ? AND captured_at < ?',
+        [mailbox.id, snapshotRetentionCutoff],
+      );
+
       const ensureFolder = async (rawPath: string) => {
         const normalized = normalizeFolderPath(rawPath);
         const existing = folderCache.get(normalized);
@@ -1950,6 +1974,71 @@ export class TrackingRepository {
     }
     const eventWhere = `WHERE ${eventWhereParts.join(' AND ')}`;
 
+    // KPI opérationnels du jour : les entrées sont comptées à partir des événements réellement enregistrés.
+    // Le jour de référence vient du fuseau du navigateur.
+    const dayStart = filter.dayStart && Number.isFinite(Date.parse(filter.dayStart))
+      ? new Date(filter.dayStart).toISOString()
+      : new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString();
+    const dailyFolderRows = await this.db.all<{
+      folder_id: string;
+      folder_name: string;
+      full_path: string;
+      mailbox_id: string;
+      mailbox_email: string;
+      company_name: string;
+      start_count: number;
+      incoming_today: number;
+      current_count: number;
+      baseline_at: string;
+    }>(
+      `SELECT
+         f.id AS folder_id,
+         f.name AS folder_name,
+         f.full_path,
+         m.id AS mailbox_id,
+         m.email AS mailbox_email,
+         c.name AS company_name,
+         baseline.message_count AS start_count,
+         baseline.captured_at AS baseline_at,
+         COALESCE((
+           SELECT COUNT(DISTINCT e.message_id)
+           FROM events e
+           WHERE e.mailbox_id = f.mailbox_id
+             AND e.to_folder_path = f.full_path
+             AND e.data_origin = ?
+             AND e.occurred_at > baseline.captured_at
+             AND e.message_id IS NOT NULL
+             AND e.event_type IN ('new_message', 'message_moved')
+         ), 0) AS incoming_today,
+         f.current_message_count AS current_count
+       FROM folders f
+       JOIN mailboxes m ON m.id = f.mailbox_id
+       JOIN companies c ON c.id = m.company_id
+       JOIN folder_count_snapshots baseline
+         ON baseline.id = (
+           SELECT s.id
+           FROM folder_count_snapshots s
+           WHERE s.folder_id = f.id
+             AND s.mailbox_id = f.mailbox_id
+             AND s.data_origin = ?
+             AND s.captured_at >= ?
+           ORDER BY s.captured_at ASC
+           LIMIT 1
+         )
+       WHERE f.is_monitored = 1
+         AND m.monitoring_enabled = 1
+         AND f.data_origin = ?
+         AND (? IS NULL OR m.company_id = ?)
+         AND (? IS NULL OR m.id = ?)
+         AND (? IS NULL OR f.id = ?)
+       ORDER BY f.current_message_count DESC, f.full_path ASC`,
+      [
+        filter.origin, filter.origin, dayStart, filter.origin,
+        filter.companyId ?? null, filter.companyId ?? null,
+        filter.mailboxId ?? null, filter.mailboxId ?? null,
+        filter.folderId ?? null, filter.folderId ?? null,
+      ],
+    );
     const [eventSummaryRows, timelineRows, recentEvents, trackedCountRow] = await Promise.all([
       this.db.all<{ event_type: EventType; cnt: number }>(
         `SELECT e.event_type, COUNT(*) AS cnt FROM events e ${eventWhere} GROUP BY e.event_type`,
@@ -2078,6 +2167,27 @@ export class TrackingRepository {
     return {
       origin: filter.origin,
       generatedAt: new Date().toISOString(),
+      dailyKpis: {
+        dayStart,
+        byFolder: dailyFolderRows.map((row) => {
+          const startCount = Number(row.start_count ?? 0);
+          const incomingToday = Number(row.incoming_today ?? 0);
+          const currentCount = Number(row.current_count ?? 0);
+          return {
+            folderId: row.folder_id,
+            folderName: row.folder_name,
+            folderPath: row.full_path,
+            mailboxId: row.mailbox_id,
+            mailboxEmail: row.mailbox_email,
+            companyName: row.company_name,
+            startCount,
+            incomingToday,
+            currentCount,
+            exitedToday: Math.max(0, startCount + incomingToday - currentCount),
+            baselineAt: row.baseline_at,
+          };
+        }),
+      },
       kpis: {
         activeCompanies: filteredCompanies.filter((c) => c.isActive).length,
         totalCompanies: filteredCompanies.length,
