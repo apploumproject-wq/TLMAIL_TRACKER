@@ -191,9 +191,11 @@ export interface DashboardData {
       mailboxId: string;
       mailboxEmail: string;
       companyName: string;
-      enteredToday: number;
-      remainingNow: number;
-      processedToday: number;
+      startCount: number;
+      incomingToday: number;
+      currentCount: number;
+      exitedToday: number;
+      baselineAt: string;
     }>;
   };
   kpis: {
