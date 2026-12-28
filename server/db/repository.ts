@@ -1168,6 +1168,12 @@ export class TrackingRepository {
           [generateId('fcs'), mailbox.id, folder.id, Number(folder.current_message_count ?? 0), syncedAt, agent.dataOrigin],
         );
       }
+      // Les relevés plus anciens ne servent plus au calcul quotidien ; conserver une semaine.
+      const snapshotRetentionCutoff = new Date(Date.parse(syncedAt) - 7 * 86_400_000).toISOString();
+      await this.db.run(
+        'DELETE FROM folder_count_snapshots WHERE mailbox_id = ? AND captured_at < ?',
+        [mailbox.id, snapshotRetentionCutoff],
+      );
 
       const ensureFolder = async (rawPath: string) => {
         const normalized = normalizeFolderPath(rawPath);
