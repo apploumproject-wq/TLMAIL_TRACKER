@@ -1974,22 +1974,11 @@ export class TrackingRepository {
     }
     const eventWhere = `WHERE ${eventWhereParts.join(' AND ')}`;
 
-    // KPI opérationnels du jour : les arrivées et traitements sont comptés par message unique,
+    // KPI opérationnels du jour : les entrées sont comptées à partir des événements réellement enregistrés,
     // à partir des événements réellement enregistrés. Le jour de référence vient du fuseau du navigateur.
     const dayStart = filter.dayStart && Number.isFinite(Date.parse(filter.dayStart))
       ? new Date(filter.dayStart).toISOString()
       : new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString();
-    const dailyEventFilters = ['e.data_origin = ?', 'e.occurred_at >= ?'];
-    const dailyParams: SqlParam[] = [filter.origin, dayStart];
-    if (filter.companyId) {
-      dailyEventFilters.push('e.company_id = ?');
-      dailyParams.push(filter.companyId);
-    }
-    if (filter.mailboxId) {
-      dailyEventFilters.push('e.mailbox_id = ?');
-      dailyParams.push(filter.mailboxId);
-    }
-    const dailyBase = dailyEventFilters.join(' AND ');
     const dailyFolderRows = await this.db.all<{
       folder_id: string;
       folder_name: string;
