@@ -182,6 +182,12 @@ export interface SyncRunRecord {
 export interface DashboardData {
   origin: DataOrigin;
   generatedAt: string;
+  dailyKpis: {
+    dayStart: string;
+    arrivedInQueues: number;
+    treatedToday: number;
+    waitingInQueues: number;
+  };
   kpis: {
     activeCompanies: number;
     totalCompanies: number;
