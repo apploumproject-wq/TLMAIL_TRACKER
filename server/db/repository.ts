@@ -1974,8 +1974,8 @@ export class TrackingRepository {
     }
     const eventWhere = `WHERE ${eventWhereParts.join(' AND ')}`;
 
-    // KPI opérationnels du jour : les entrées sont comptées à partir des événements réellement enregistrés,
-    // à partir des événements réellement enregistrés. Le jour de référence vient du fuseau du navigateur.
+    // KPI opérationnels du jour : les entrées sont comptées à partir des événements réellement enregistrés.
+    // Le jour de référence vient du fuseau du navigateur.
     const dayStart = filter.dayStart && Number.isFinite(Date.parse(filter.dayStart))
       ? new Date(filter.dayStart).toISOString()
       : new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString();
@@ -2030,11 +2030,13 @@ export class TrackingRepository {
          AND f.data_origin = ?
          AND (? IS NULL OR m.company_id = ?)
          AND (? IS NULL OR m.id = ?)
+         AND (? IS NULL OR f.id = ?)
        ORDER BY f.current_message_count DESC, f.full_path ASC`,
       [
         filter.origin, filter.origin, dayStart, filter.origin,
         filter.companyId ?? null, filter.companyId ?? null,
         filter.mailboxId ?? null, filter.mailboxId ?? null,
+        filter.folderId ?? null, filter.folderId ?? null,
       ],
     );
     const [eventSummaryRows, timelineRows, recentEvents, trackedCountRow] = await Promise.all([
