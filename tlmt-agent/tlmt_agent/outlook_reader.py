@@ -508,9 +508,10 @@ class OutlookClassicReader:
                         sender_email = _extract_email_if_valid(str(row[7]))
                     subject = str(row[8]).strip()[:998] if len(row) > 8 and row[8] else None
 
-                    # GetTable reste le chemin rapide. Pour les seules propriétés
-                    # manquantes, relit l'élément MAPI individuellement (sans Body/PJ).
-                    if not sender_email or not subject or not received_at:
+                    # GetTable reste le chemin rapide. On ne relit un élément MAPI
+                    # individuellement que si l'expéditeur ou l'objet manque (sans Body/PJ).
+                    # Une date absente seule ne déclenche pas une lecture COM coûteuse.
+                    if not sender_email or not subject:
                         fallback_sender, fallback_subject, fallback_received = self._read_item_metadata_fallback(
                             entry_id, row_store_id or mailbox.store_id
                         )
