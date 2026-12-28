@@ -419,7 +419,7 @@ class OutlookClassicReader:
         cached = self._metadata_fallback_cache.get(cache_key)
         if cached is not None:
             cached_at, cached_values = cached
-            if (cached_values[0] and cached_values[1]) or now - cached_at < 30 * 60:
+            if all(cached_values) or now - cached_at < 30 * 60:
                 return cached_values
         try:
             item = self._namespace.GetItemFromID(entry_id, store_id)
@@ -529,9 +529,9 @@ class OutlookClassicReader:
                     subject = str(row[8]).strip()[:998] if len(row) > 8 and row[8] else None
 
                     # GetTable reste le chemin rapide. On ne relit un élément MAPI
-                    # individuellement que si l'expéditeur ou l'objet manque (sans Body/PJ).
-                    # Une date absente seule ne déclenche pas une lecture COM coûteuse.
-                    if not sender_email or not subject:
+                    # individuellement que si l'expéditeur, l'objet ou la date de réception manque.
+                    # Aucun corps ni aucune pièce jointe n'est lu.
+                    if not sender_email or not subject or not received_at:
                         fallback_sender, fallback_subject, fallback_received = self._read_item_metadata_fallback(
                             entry_id, row_store_id or mailbox.store_id
                         )
