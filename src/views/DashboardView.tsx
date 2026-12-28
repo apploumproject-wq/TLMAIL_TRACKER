@@ -367,7 +367,7 @@ export function DashboardView({
               <h2 className="text-base font-semibold text-slate-900">Activité du jour</h2>
               <p className="text-xs text-slate-500 mt-0.5">Depuis {formatDateTime(data.dailyKpis.dayStart)} · mails uniques, sans doublons de mouvements.</p>
             </div>
-            <p className="text-xs text-slate-500">Données actualisées : {formatDateTime(data.generatedAt)}</p>
+            <div className="text-right"><p className="text-xs text-slate-500">Calcul effectué : {formatDateTime(data.generatedAt)}</p><p className="text-xs text-slate-500 mt-0.5">Dernière synchronisation Outlook : {formatRelativeTime(data.kpis.lastSyncAt)}</p></div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
             <div className="bg-white border border-slate-200 rounded-xl p-4">
