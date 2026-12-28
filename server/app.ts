@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { DatabaseAdapter } from './db/adapter.ts';
 import { TrackingRepository } from './db/repository.ts';
 import { createXlsxWorkbook } from './xlsx.ts';
+import { buildRequestGroupingSuggestions } from './request-grouping.ts';
 import { clearDemoData, seedDemoData } from './db/demo-seed.ts';
 import {
   constantTimeEqualHex,
@@ -971,9 +972,32 @@ app.get('/api/events/export', requireUser, async (req, res) => {
     ];
   });
 
+  const requestGroups = buildRequestGroupingSuggestions(movementEvents);
+  const requestGroupHeaders = [
+    'Groupe proposé', 'Entreprise', 'Boîte mail', 'Expéditeur commun',
+    'Objet de référence', 'Nombre de messages', 'Première réception (ISO)',
+    'Dernière réception (ISO)', 'Niveau de correspondance', 'Critères concordants',
+    'Identifiants Outlook', 'Décision humaine',
+  ];
+  const requestGroupRows = requestGroups.map((group) => [
+    group.groupId,
+    group.companyName,
+    group.mailboxEmail,
+    group.senderEmail,
+    group.referenceSubject,
+    group.messageCount,
+    group.firstReceivedAt,
+    group.lastReceivedAt,
+    group.confidence,
+    group.criteria,
+    group.messageIds.join(' | '),
+    group.manualReview,
+  ]);
+
   const workbook = createXlsxWorkbook([
     { name: 'Historique', rows: [historyHeaders, ...historyRows] },
     { name: 'Comptages', rows: [countHeaders, ...countRows] },
+    { name: 'Demandes candidates', rows: [requestGroupHeaders, ...requestGroupRows] },
   ]);
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader(

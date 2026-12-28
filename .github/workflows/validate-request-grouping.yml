@@ -1,0 +1,45 @@
+name: Validate request grouping suggestions
+
+on:
+  pull_request:
+    branches:
+      - feat/export-xlsx-folder-counts
+    paths:
+      - "server/**"
+      - "package.json"
+      - "tsconfig.json"
+      - ".github/workflows/validate-request-grouping.yml"
+  push:
+    branches:
+      - feat/request-grouping-suggestions
+    paths:
+      - "server/**"
+      - "package.json"
+      - "tsconfig.json"
+      - ".github/workflows/validate-request-grouping.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Unit tests
+        run: bun run test
+
+      - name: TypeScript validation
+        run: bun run lint
+
+      - name: Build frontend
+        run: bun run build
