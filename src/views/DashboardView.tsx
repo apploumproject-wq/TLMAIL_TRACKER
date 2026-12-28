@@ -359,33 +359,58 @@ export function DashboardView({
         </section>
       )}
 
-      {/* Suivi opérationnel depuis le début de la journée */}
+      {/* Flux quotidien par dossier : cohorte entrée depuis le début de journée */ }
       {data && !isEmpty && (
         <section className="space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">Activité du jour</h2>
-              <p className="text-xs text-slate-500 mt-0.5">Depuis {formatDateTime(data.dailyKpis.dayStart)} · mails uniques, sans doublons de mouvements.</p>
+              <h2 className="text-base font-semibold text-slate-900">Activité du jour par dossier</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Depuis {formatDateTime(data.dailyKpis.dayStart)} · chaque mail est compté une seule fois par dossier.
+              </p>
             </div>
-            <div className="text-right"><p className="text-xs text-slate-500">Calcul effectué : {formatDateTime(data.generatedAt)}</p><p className="text-xs text-slate-500 mt-0.5">Dernière synchronisation Outlook : {formatRelativeTime(data.kpis.lastSyncAt)}</p></div>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <p className="text-xs font-medium text-slate-500">Arrivés dans les files</p>
-              <p className="mt-2 text-3xl font-semibold font-mono tabular-nums text-blue-700">{formatNumber(data.dailyKpis.arrivedInQueues)}</p>
-              <p className="mt-1 text-xs text-slate-500">À saisir + À associer · uniques</p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <p className="text-xs font-medium text-slate-500">Traités aujourd’hui</p>
-              <p className="mt-2 text-3xl font-semibold font-mono tabular-nums text-emerald-700">{formatNumber(data.dailyKpis.treatedToday)}</p>
-              <p className="mt-1 text-xs text-slate-500">Déplacés vers 03 - Demandes traitées</p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <p className="text-xs font-medium text-slate-500">Encore en attente</p>
-              <p className="mt-2 text-3xl font-semibold font-mono tabular-nums text-amber-700">{formatNumber(data.dailyKpis.waitingInQueues)}</p>
-              <p className="mt-1 text-xs text-slate-500">Présents actuellement dans les deux files</p>
+            <div className="text-right">
+              <p className="text-xs text-slate-500">Calcul effectué : {formatDateTime(data.generatedAt)}</p>
+              <p className="text-xs text-slate-500 mt-0.5">Dernière synchronisation Outlook : {formatRelativeTime(data.kpis.lastSyncAt)}</p>
             </div>
           </div>
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50">
+                <tr>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500">Dossier</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500">Boîte mail</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Passés depuis ce matin</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Encore présents</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Sortis du dossier</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {data.dailyKpis.byFolder.map((folder) => (
+                  <tr key={folder.folderId}>
+                    <td className="px-4 py-3">
+                      <p className="font-medium text-slate-900">{folder.folderName}</p>
+                      <p className="text-xs text-slate-500">{folder.companyName} · {folder.folderPath}</p>
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">{folder.mailboxEmail}</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-blue-700">{formatNumber(folder.enteredToday)}</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-amber-700">{formatNumber(folder.remainingNow)}</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold text-emerald-700">{formatNumber(folder.processedToday)}</td>
+                  </tr>
+                ))}
+                {data.dailyKpis.byFolder.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-6 text-center text-sm text-slate-500">
+                      Aucun mail n'est encore entré dans un dossier surveillé depuis ce matin.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-slate-500">
+            « Sortis du dossier » = mails passés dans le dossier depuis ce matin moins ceux qui y sont encore à l'instant.
+          </p>
         </section>
       )}
 
