@@ -184,9 +184,17 @@ export interface DashboardData {
   generatedAt: string;
   dailyKpis: {
     dayStart: string;
-    arrivedInQueues: number;
-    treatedToday: number;
-    waitingInQueues: number;
+    byFolder: Array<{
+      folderId: string;
+      folderName: string;
+      folderPath: string;
+      mailboxId: string;
+      mailboxEmail: string;
+      companyName: string;
+      enteredToday: number;
+      remainingNow: number;
+      processedToday: number;
+    }>;
   };
   kpis: {
     activeCompanies: number;
