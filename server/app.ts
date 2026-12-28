@@ -7,7 +7,6 @@ import { createXlsxWorkbook } from './xlsx.ts';
 import { clearDemoData, seedDemoData } from './db/demo-seed.ts';
 import {
   constantTimeEqualHex,
-  escapeCsvCell,
   hashPassword,
   sha256Hex,
   verifyPassword,
@@ -882,30 +881,51 @@ app.get('/api/events/export', requireUser, async (req, res) => {
     periodDays: 1,
     limit: 1000,
   });
-  const movedByFolder = new Map<string, Set<string>>();
+  const processedByFolder = new Map<string, { saisie: Set<string>; association: Set<string> }>();
+  const normalizePath = (value: string | null | undefined) => (value ?? '')
+    .normalize('NFD')
+    .replace(/[\\u0300-\\u036f]/g, '')
+    .toLowerCase();
   for (const event of movementEvents) {
-    if (event.eventType !== 'message_moved' || event.occurredAt < dashboard.dailyKpis.dayStart || !event.toFolderPath) continue;
+    if (event.eventType !== 'message_moved' || event.occurredAt < dashboard.dailyKpis.dayStart || !event.fromFolderPath || !event.toFolderPath) continue;
     const messageKey = event.messageId || event.internetMessageId;
     if (!messageKey) continue;
-    const key = `${event.mailboxId ?? ''}\u0000${event.toFolderPath}`;
-    const ids = movedByFolder.get(key) ?? new Set<string>();
-    ids.add(messageKey);
-    movedByFolder.set(key, ids);
+    const source = normalizePath(event.fromFolderPath);
+    const destination = normalizePath(event.toFolderPath);
+    const isSaisieFlow = /a\\s+saisir|to\\s+process|pending.*(entry|input)/.test(source)
+      && /trait|saisi|processed|completed/.test(destination);
+    const isAssociationFlow = /a\\s+associer|to\\s+associate|pending.*associ/.test(source)
+      && /associ/.test(destination);
+    if (!isSaisieFlow && !isAssociationFlow) continue;
+    const key = `${event.mailboxId ?? ''}\\u0000${event.toFolderPath}`;
+    const counts = processedByFolder.get(key) ?? { saisie: new Set<string>(), association: new Set<string>() };
+    if (isSaisieFlow) counts.saisie.add(messageKey);
+    if (isAssociationFlow) counts.association.add(messageKey);
+    processedByFolder.set(key, counts);
   }
 
   const countHeaders = [
     'Entreprise', 'Boîte mail', 'Dossier détecté automatiquement',
-    'Stock au départ', 'Mails déplacés vers ce dossier', 'Stock actuel', 'Date du stock de départ (ISO)',
+    'Stock au départ', 'Mails saisis', 'Mails associés', 'Total mails traités (uniques)',
+    'Stock actuel', 'Date du stock de départ (ISO)',
   ];
-  const countRows = dashboard.dailyKpis.byFolder.map((folder) => [
-    folder.companyName,
-    folder.mailboxEmail,
-    folder.folderPath,
-    folder.startCount,
-    movedByFolder.get(`${folder.mailboxId}\u0000${folder.folderPath}`)?.size ?? 0,
-    folder.currentCount,
-    folder.baselineAt,
-  ]);
+  const countRows = dashboard.dailyKpis.byFolder.map((folder) => {
+    const counts = processedByFolder.get(`${folder.mailboxId}\\u0000${folder.folderPath}`);
+    const saisie = counts?.saisie.size ?? 0;
+    const association = counts?.association.size ?? 0;
+    const uniqueTotal = new Set([...(counts?.saisie ?? []), ...(counts?.association ?? [])]).size;
+    return [
+      folder.companyName,
+      folder.mailboxEmail,
+      folder.folderPath,
+      folder.startCount,
+      saisie,
+      association,
+      uniqueTotal,
+      folder.currentCount,
+      folder.baselineAt,
+    ];
+  });
 
   const workbook = createXlsxWorkbook([
     { name: 'Historique', rows: [historyHeaders, ...historyRows] },
