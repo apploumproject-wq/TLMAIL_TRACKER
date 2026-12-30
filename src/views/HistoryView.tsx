@@ -25,6 +25,10 @@ export function HistoryView({ origin }: HistoryViewProps) {
   const [eventType, setEventType] = useState<EventType | ''>('');
   const [periodDays, setPeriodDays] = useState<number>(30);
   const [search, setSearch] = useState('');
+  const [stockDate, setStockDate] = useState(() => {
+    const now = new Date();
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  });
 
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -48,9 +52,9 @@ export function HistoryView({ origin }: HistoryViewProps) {
     setError(null);
     try {
       const qs = new URLSearchParams({ origin });
-      const localDayStart = new Date();
-      localDayStart.setHours(0, 0, 0, 0);
+      const localDayStart = new Date(`${stockDate}T00:00:00`);
       qs.set('dayStart', localDayStart.toISOString());
+      qs.set('calculatedAtLocal', new Date().toLocaleString('fr-FR'));
       if (companyId) qs.set('companyId', companyId);
       if (mailboxId) qs.set('mailboxId', mailboxId);
       if (periodDays) qs.set('periodDays', String(periodDays));
@@ -215,6 +219,16 @@ export function HistoryView({ origin }: HistoryViewProps) {
             <option value={90}>90 derniers jours</option>
             <option value={0}>Tout l’historique</option>
           </select>
+          <label className="flex flex-col gap-1 text-xs text-slate-500">
+            Date de l’évolution des dossiers
+            <input
+              type="date"
+              value={stockDate}
+              onChange={(e) => setStockDate(e.target.value)}
+              aria-label="Date de l’évolution des dossiers"
+              className="h-9 px-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </label>
         </div>
       </div>
 
