@@ -25,6 +25,11 @@ export function HistoryView({ origin }: HistoryViewProps) {
   const [eventType, setEventType] = useState<EventType | ''>('');
   const [periodDays, setPeriodDays] = useState<number>(30);
   const [search, setSearch] = useState('');
+  const [historyDate, setHistoryDate] = useState('');
+  const [stockDate, setStockDate] = useState(() => {
+    const now = new Date();
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  });
 
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -48,15 +53,18 @@ export function HistoryView({ origin }: HistoryViewProps) {
     setError(null);
     try {
       const qs = new URLSearchParams({ origin });
+      qs.set('dayStart', new Date(`${stockDate}T00:00:00`).toISOString());
+      qs.set('calculatedAtLocal', new Date().toLocaleString('fr-FR'));
       if (companyId) qs.set('companyId', companyId);
       if (mailboxId) qs.set('mailboxId', mailboxId);
-      if (periodDays) qs.set('periodDays', String(periodDays));
+      if (historyDate) qs.set('dayStart', new Date(`${historyDate}T00:00:00`).toISOString());
+      else if (periodDays) qs.set('periodDays', String(periodDays));
       if (eventType) qs.set('eventType', eventType);
       if (search.trim()) qs.set('search', search.trim());
 
       const [evRes, msgRes] = await Promise.all([
         apiRequest<{ events: EmailEvent[] }>(`/api/events?${qs.toString()}`),
-        apiRequest<{ messages: TrackedMessage[] }>(`/api/messages?origin=${origin}${companyId ? `&companyId=${encodeURIComponent(companyId)}` : ''}${mailboxId ? `&mailboxId=${encodeURIComponent(mailboxId)}` : ''}${search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''}${periodDays ? `&periodDays=${periodDays}` : ''}&limit=200`),
+        apiRequest<{ messages: TrackedMessage[] }>(`/api/messages?origin=${origin}${companyId ? `&companyId=${encodeURIComponent(companyId)}` : ''}${mailboxId ? `&mailboxId=${encodeURIComponent(mailboxId)}` : ''}${search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''}${historyDate ? `&dayStart=${encodeURIComponent(new Date(`${historyDate}T00:00:00`).toISOString())}` : periodDays ? `&periodDays=${periodDays}` : ''}&limit=200`),
       ]);
       setEvents(evRes.events);
       setMessages(msgRes.messages);
@@ -65,7 +73,7 @@ export function HistoryView({ origin }: HistoryViewProps) {
     } finally {
       setLoading(false);
     }
-  }, [origin, companyId, mailboxId, eventType, periodDays, search]);
+  }, [origin, companyId, mailboxId, eventType, periodDays, search, historyDate]);
 
   useEffect(() => {
     setCompanyId('');
@@ -84,7 +92,8 @@ export function HistoryView({ origin }: HistoryViewProps) {
       const qs = new URLSearchParams({ origin });
       if (companyId) qs.set('companyId', companyId);
       if (mailboxId) qs.set('mailboxId', mailboxId);
-      if (periodDays) qs.set('periodDays', String(periodDays));
+      if (historyDate) qs.set('dayStart', new Date(`${historyDate}T00:00:00`).toISOString());
+      else if (periodDays) qs.set('periodDays', String(periodDays));
       if (eventType) qs.set('eventType', eventType);
       if (search.trim()) qs.set('search', search.trim());
 
@@ -113,7 +122,7 @@ export function HistoryView({ origin }: HistoryViewProps) {
         <button
           type="button"
           onClick={() => void handleExportCsv()}
-          disabled={exporting || events.length === 0}
+          disabled={exporting}
           className="h-9 px-4 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-4 h-4" />
@@ -212,6 +221,26 @@ export function HistoryView({ origin }: HistoryViewProps) {
             <option value={90}>90 derniers jours</option>
             <option value={0}>Tout l’historique</option>
           </select>
+          <label className="flex flex-col gap-1 text-xs text-slate-500">
+            Date précise (facultative)
+            <input
+              type="date"
+              value={historyDate}
+              onChange={(e) => setHistoryDate(e.target.value)}
+              aria-label="Filtrer sur une date précise"
+              className="h-9 px-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-slate-500">
+            Date de l’évolution des dossiers (export)
+            <input
+              type="date"
+              value={stockDate}
+              onChange={(e) => setStockDate(e.target.value)}
+              aria-label="Date de l’évolution des dossiers"
+              className="h-9 px-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </label>
         </div>
       </div>
 

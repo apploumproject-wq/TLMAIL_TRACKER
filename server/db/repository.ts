@@ -92,6 +92,7 @@ export interface EventFilter {
   folderPath?: string;
   eventType?: EventType;
   periodDays?: number;
+  dayStart?: string;
   search?: string;
   limit?: number;
 }
@@ -1634,7 +1635,7 @@ export class TrackingRepository {
   // ---------------------------------------------------------------------------
   async listMessagesWithJourneys(
     origin: DataOrigin,
-    filters: { companyId?: string; mailboxId?: string; folderId?: string; search?: string; periodDays?: number; limit?: number } = {},
+    filters: { companyId?: string; mailboxId?: string; folderId?: string; search?: string; periodDays?: number; dayStart?: string; limit?: number } = {},
   ): Promise<TrackedMessage[]> {
     const params: SqlParam[] = [origin];
     let where = 'WHERE tm.data_origin = ?';
@@ -1650,7 +1651,13 @@ export class TrackingRepository {
       where += ' AND tm.current_folder_id = ?';
       params.push(filters.folderId);
     }
-    if (filters.periodDays && filters.periodDays > 0) {
+    if (filters.dayStart && Number.isFinite(Date.parse(filters.dayStart))) {
+      const start = new Date(filters.dayStart).toISOString();
+      const endDate = new Date(start);
+      endDate.setDate(endDate.getDate() + 1);
+      where += ' AND COALESCE(tm.received_at, tm.first_seen_at) >= ? AND COALESCE(tm.received_at, tm.first_seen_at) < ?';
+      params.push(start, endDate.toISOString());
+    } else if (filters.periodDays && filters.periodDays > 0) {
       const cutoff = new Date(Date.now() - filters.periodDays * 86_400_000).toISOString();
       where += ' AND COALESCE(tm.received_at, tm.first_seen_at) >= ?';
       params.push(cutoff);
@@ -1805,7 +1812,13 @@ export class TrackingRepository {
       where += ' AND (e.to_folder_path = ? OR e.from_folder_path = ?)';
       params.push(filter.folderPath, filter.folderPath);
     }
-    if (filter.periodDays && filter.periodDays > 0) {
+    if (filter.dayStart && Number.isFinite(Date.parse(filter.dayStart))) {
+      const start = new Date(filter.dayStart).toISOString();
+      const endDate = new Date(start);
+      endDate.setDate(endDate.getDate() + 1);
+      where += ' AND e.occurred_at >= ? AND e.occurred_at < ?';
+      params.push(start, endDate.toISOString());
+    } else if (filter.periodDays && filter.periodDays > 0) {
       const cutoff = new Date(Date.now() - filter.periodDays * 86_400_000).toISOString();
       where += ' AND e.occurred_at >= ?';
       params.push(cutoff);

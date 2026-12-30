@@ -809,6 +809,7 @@ app.get('/api/messages', requireUser, async (req, res) => {
     folderId: typeof req.query.folderId === 'string' && req.query.folderId ? req.query.folderId : undefined,
     search: typeof req.query.search === 'string' ? req.query.search : undefined,
     periodDays: Number(req.query.periodDays) || undefined,
+    dayStart: typeof req.query.dayStart === 'string' ? req.query.dayStart : undefined,
     limit: Number(req.query.limit) || 50,
   });
   res.json({ messages });
@@ -823,6 +824,7 @@ app.get('/api/events', requireUser, async (req, res) => {
     folderPath: typeof req.query.folderPath === 'string' && req.query.folderPath ? req.query.folderPath : undefined,
     eventType: parseEventType(req.query.eventType),
     periodDays: Number(req.query.periodDays) || undefined,
+    dayStart: typeof req.query.dayStart === 'string' ? req.query.dayStart : undefined,
     search: typeof req.query.search === 'string' ? req.query.search : undefined,
     limit: Number(req.query.limit) || 150,
   });
@@ -838,6 +840,7 @@ app.get('/api/events/export', requireUser, async (req, res) => {
     folderPath: typeof req.query.folderPath === 'string' && req.query.folderPath ? req.query.folderPath : undefined,
     eventType: parseEventType(req.query.eventType),
     periodDays: Number(req.query.periodDays) || undefined,
+    dayStart: typeof req.query.dayStart === 'string' ? req.query.dayStart : undefined,
     search: typeof req.query.search === 'string' ? req.query.search : undefined,
     limit: 1000,
   });
@@ -880,8 +883,67 @@ app.get('/api/events/export', requireUser, async (req, res) => {
       .join(';'),
   );
 
-  // BOM UTF-8 pour une ouverture propre dans Excel en français
-  const csv = `\uFEFF${headers.map(escapeCsvCell).join(';')}\r\n${rows.join('\r\n')}\r\n`;
+  // Synthèse quotidienne des stocks : mêmes calculs que le tableau de bord.
+  // Elle reste indépendante des filtres de recherche/type/période appliqués au journal.
+  const companyId = typeof req.query.companyId === 'string' && req.query.companyId ? req.query.companyId : undefined;
+  const mailboxId = typeof req.query.mailboxId === 'string' && req.query.mailboxId ? req.query.mailboxId : undefined;
+  const dayStart = typeof req.query.dayStart === 'string' ? req.query.dayStart : undefined;
+  const dashboard = await repo.getDashboardData({
+    origin,
+    companyId,
+    mailboxId,
+    periodDays: 1,
+    dayStart,
+  });
+  const selectedDay = dashboard.dailyKpis.dayStart.slice(0, 10).split('-').reverse().join('/');
+  const calculatedAt = new Date().toISOString();
+  const calculatedAtLocal = typeof req.query.calculatedAtLocal === 'string'
+    ? req.query.calculatedAtLocal.slice(0, 64)
+    : calculatedAt;
+  const lastSyncAt = dashboard.kpis.lastSyncAt ?? '';
+  const minutesSinceSync = lastSyncAt
+    ? Math.max(0, Math.floor((Date.now() - Date.parse(lastSyncAt)) / 60_000))
+    : null;
+  const lastSyncLabel = minutesSinceSync === null
+    ? 'Aucune synchronisation connue'
+    : minutesSinceSync < 1 ? 'À l’instant' : `Il y a ${minutesSinceSync} min`;
+
+  const stockHeaders = [
+    'Dossier',
+    'Chemin complet',
+    'Boîte mail',
+    'Au départ',
+    'Entrés depuis',
+    'Dernier relevé du jour',
+    'Sortis du dossier',
+  ];
+  const stockRows = dashboard.dailyKpis.byFolder.map((folder) => [
+    folder.folderName,
+    folder.folderPath,
+    folder.mailboxEmail,
+    folder.startCount,
+    folder.incomingToday,
+    folder.currentCount,
+    folder.exitedToday,
+  ].map(escapeCsvCell).join(';'));
+
+  const stockSection = [
+    '',
+    '',
+    ['Évolution des dossiers — ' + selectedDay].map(escapeCsvCell).join(';'),
+    ['Référence', 'Stock relevé lors de la première synchronisation Outlook réussie à la date sélectionnée (heure locale).'].map(escapeCsvCell).join(';'),
+    ['Calcul effectué', calculatedAtLocal].map(escapeCsvCell).join(';'),
+    ['Calcul effectué (ISO)', calculatedAt].map(escapeCsvCell).join(';'),
+    ['Dernière synchronisation Outlook', lastSyncLabel].map(escapeCsvCell).join(';'),
+    ['Dernière synchronisation Outlook (ISO)', lastSyncAt].map(escapeCsvCell).join(';'),
+    '',
+    stockHeaders.map(escapeCsvCell).join(';'),
+    ...stockRows,
+  ].join('\r\n');
+
+  // BOM UTF-8 pour une ouverture propre dans Excel en français.
+  // Le CSV conserve l’historique existant puis ajoute la synthèse quotidienne des dossiers.
+  const csv = `\uFEFF${headers.map(escapeCsvCell).join(';')}\r\n${rows.join('\r\n')}\r\n${stockSection}\r\n`;
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader(
     'Content-Disposition',
