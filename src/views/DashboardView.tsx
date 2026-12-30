@@ -406,7 +406,7 @@ export function DashboardView({
                   <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500">Boîte mail</th>
                   <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Au départ</th>
                   <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Entrés depuis</th>
-                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Maintenant</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Dernier relevé du jour</th>
                   <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Sortis du dossier</th>
                 </tr>
               </thead>
