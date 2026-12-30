@@ -894,6 +894,9 @@ app.get('/api/events/export', requireUser, async (req, res) => {
   });
   const selectedDay = dashboard.dailyKpis.dayStart.slice(0, 10).split('-').reverse().join('/');
   const calculatedAt = new Date().toISOString();
+  const calculatedAtLocal = typeof req.query.calculatedAtLocal === 'string'
+    ? req.query.calculatedAtLocal.slice(0, 64)
+    : calculatedAt;
   const lastSyncAt = dashboard.kpis.lastSyncAt ?? '';
   const minutesSinceSync = lastSyncAt
     ? Math.max(0, Math.floor((Date.now() - Date.parse(lastSyncAt)) / 60_000))
@@ -926,6 +929,7 @@ app.get('/api/events/export', requireUser, async (req, res) => {
     '',
     ['Évolution des dossiers — ' + selectedDay].map(escapeCsvCell).join(';'),
     ['Référence', 'Stock relevé lors de la première synchronisation Outlook réussie à la date sélectionnée (heure locale).'].map(escapeCsvCell).join(';'),
+    ['Calcul effectué', calculatedAtLocal].map(escapeCsvCell).join(';'),
     ['Calcul effectué (ISO)', calculatedAt].map(escapeCsvCell).join(';'),
     ['Dernière synchronisation Outlook', lastSyncLabel].map(escapeCsvCell).join(';'),
     ['Dernière synchronisation Outlook (ISO)', lastSyncAt].map(escapeCsvCell).join(';'),
