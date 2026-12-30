@@ -809,6 +809,7 @@ app.get('/api/messages', requireUser, async (req, res) => {
     folderId: typeof req.query.folderId === 'string' && req.query.folderId ? req.query.folderId : undefined,
     search: typeof req.query.search === 'string' ? req.query.search : undefined,
     periodDays: Number(req.query.periodDays) || undefined,
+    dayStart: typeof req.query.dayStart === 'string' ? req.query.dayStart : undefined,
     limit: Number(req.query.limit) || 50,
   });
   res.json({ messages });
@@ -823,6 +824,7 @@ app.get('/api/events', requireUser, async (req, res) => {
     folderPath: typeof req.query.folderPath === 'string' && req.query.folderPath ? req.query.folderPath : undefined,
     eventType: parseEventType(req.query.eventType),
     periodDays: Number(req.query.periodDays) || undefined,
+    dayStart: typeof req.query.dayStart === 'string' ? req.query.dayStart : undefined,
     search: typeof req.query.search === 'string' ? req.query.search : undefined,
     limit: Number(req.query.limit) || 150,
   });
@@ -838,6 +840,7 @@ app.get('/api/events/export', requireUser, async (req, res) => {
     folderPath: typeof req.query.folderPath === 'string' && req.query.folderPath ? req.query.folderPath : undefined,
     eventType: parseEventType(req.query.eventType),
     periodDays: Number(req.query.periodDays) || undefined,
+    dayStart: typeof req.query.dayStart === 'string' ? req.query.dayStart : undefined,
     search: typeof req.query.search === 'string' ? req.query.search : undefined,
     limit: 1000,
   });
