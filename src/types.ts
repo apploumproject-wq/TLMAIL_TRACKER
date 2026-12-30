@@ -197,6 +197,10 @@ export interface DashboardData {
       exitedToday: number;
       baselineAt: string;
     }>;
+    countHistory: Array<{
+      capturedAt: string;
+      messageCount: number;
+    }>;
   };
   kpis: {
     activeCompanies: number;
