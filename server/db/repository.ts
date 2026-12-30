@@ -2048,7 +2048,7 @@ export class TrackingRepository {
          AND (? IS NULL OR f.id = ?)
        ORDER BY f.current_message_count DESC, f.full_path ASC`,
       [
-        filter.origin, dayStart, dayEnd, filter.origin, dayEnd, filter.origin, dayStart, dayEnd, filter.origin,
+        filter.origin, dayEnd, filter.origin, dayStart, dayEnd, filter.origin, dayStart, dayEnd, filter.origin,
         filter.companyId ?? null, filter.companyId ?? null,
         filter.mailboxId ?? null, filter.mailboxId ?? null,
         filter.folderId ?? null, filter.folderId ?? null,
