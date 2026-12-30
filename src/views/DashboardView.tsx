@@ -9,6 +9,8 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -413,6 +415,63 @@ export function DashboardView({
           <p className="text-xs text-slate-500">
             « Sortis du dossier » = stock au départ + mails entrés depuis − stock actuel. Les nombres sont des volumes, pas une interprétation du travail de l'employé.
           </p>
+          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Historique du stock — dossier sélectionné</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Relevés Outlook toutes les 5 minutes ; transmission au serveur par lots toutes les 30 minutes.
+              </p>
+            </div>
+            {!folderId ? (
+              <div className="h-24 flex items-center justify-center text-sm text-slate-500">
+                Sélectionnez un dossier dans les filtres pour afficher son évolution détaillée.
+              </div>
+            ) : data.dailyKpis.countHistory.length === 0 ? (
+              <div className="h-24 flex items-center justify-center text-sm text-slate-500">
+                Aucun relevé historique disponible pour ce dossier aujourd'hui.
+              </div>
+            ) : (
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={data.dailyKpis.countHistory} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis
+                      dataKey="capturedAt"
+                      tickFormatter={(value) => String(value).slice(11, 16)}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      axisLine={{ stroke: '#e2e8f0' }}
+                      tickLine={false}
+                      minTickGap={24}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fontSize: 11, fill: '#64748b' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      labelFormatter={(value) => formatDateTime(String(value))}
+                      contentStyle={{
+                        fontSize: 12,
+                        borderRadius: 8,
+                        border: '1px solid #e2e8f0',
+                        boxShadow: '0 4px 12px rgba(15,23,42,0.06)',
+                      }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="messageCount"
+                      name="Mails présents"
+                      stroke="#2563eb"
+                      strokeWidth={2}
+                      dot={false}
+                      activeDot={{ r: 4 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
         </section>
       )}
       {/* Indicateurs clés (séparation explicite : état actuel vs période historique) */}

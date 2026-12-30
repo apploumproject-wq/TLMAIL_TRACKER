@@ -2039,6 +2039,18 @@ export class TrackingRepository {
         filter.folderId ?? null, filter.folderId ?? null,
       ],
     );
+    // Historique des stocks à l'intervalle réel de détection (un dossier sélectionné uniquement).
+    // L'agent conserve les scans de 5 min localement et les transmet au serveur par lots.
+    const folderCountHistoryRows = targetFolder
+      ? await this.db.all<{ captured_at: string; message_count: number }>(
+          `SELECT captured_at, message_count
+           FROM folder_count_snapshots
+           WHERE folder_id = ? AND mailbox_id = ? AND data_origin = ? AND captured_at >= ?
+           ORDER BY captured_at ASC`,
+          [targetFolder.id, targetFolder.mailboxId, filter.origin, dayStart],
+        )
+      : [];
+
     const [eventSummaryRows, timelineRows, recentEvents, trackedCountRow] = await Promise.all([
       this.db.all<{ event_type: EventType; cnt: number }>(
         `SELECT e.event_type, COUNT(*) AS cnt FROM events e ${eventWhere} GROUP BY e.event_type`,
@@ -2187,6 +2199,10 @@ export class TrackingRepository {
             baselineAt: row.baseline_at,
           };
         }),
+        countHistory: folderCountHistoryRows.map((row) => ({
+          capturedAt: row.captured_at,
+          messageCount: Number(row.message_count ?? 0),
+        })),
       },
       kpis: {
         activeCompanies: filteredCompanies.filter((c) => c.isActive).length,
