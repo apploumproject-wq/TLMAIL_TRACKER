@@ -53,8 +53,7 @@ export function HistoryView({ origin }: HistoryViewProps) {
     setError(null);
     try {
       const qs = new URLSearchParams({ origin });
-      const localDayStart = new Date(`${stockDate}T00:00:00`);
-      qs.set('dayStart', localDayStart.toISOString());
+      qs.set('dayStart', new Date(`${stockDate}T00:00:00`).toISOString());
       qs.set('calculatedAtLocal', new Date().toLocaleString('fr-FR'));
       if (companyId) qs.set('companyId', companyId);
       if (mailboxId) qs.set('mailboxId', mailboxId);
