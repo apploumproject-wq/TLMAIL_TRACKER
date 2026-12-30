@@ -116,7 +116,7 @@ export function HistoryView({ origin }: HistoryViewProps) {
         <button
           type="button"
           onClick={() => void handleExportCsv()}
-          disabled={exporting || events.length === 0}
+          disabled={exporting}
           className="h-9 px-4 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-4 h-4" />
