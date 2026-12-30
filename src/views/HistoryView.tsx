@@ -48,6 +48,9 @@ export function HistoryView({ origin }: HistoryViewProps) {
     setError(null);
     try {
       const qs = new URLSearchParams({ origin });
+      const localDayStart = new Date();
+      localDayStart.setHours(0, 0, 0, 0);
+      qs.set('dayStart', localDayStart.toISOString());
       if (companyId) qs.set('companyId', companyId);
       if (mailboxId) qs.set('mailboxId', mailboxId);
       if (periodDays) qs.set('periodDays', String(periodDays));
