@@ -1979,6 +1979,9 @@ export class TrackingRepository {
     const dayStart = filter.dayStart && Number.isFinite(Date.parse(filter.dayStart))
       ? new Date(filter.dayStart).toISOString()
       : new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString();
+    const dayEndDate = new Date(dayStart);
+    dayEndDate.setDate(dayEndDate.getDate() + 1);
+    const dayEnd = dayEndDate.toISOString();
     const dailyFolderRows = await this.db.all<{
       folder_id: string;
       folder_name: string;
@@ -2007,10 +2010,21 @@ export class TrackingRepository {
              AND e.to_folder_path = f.full_path
              AND e.data_origin = ?
              AND e.occurred_at > baseline.captured_at
+             AND e.occurred_at < ?
              AND e.message_id IS NOT NULL
              AND e.event_type IN ('new_message', 'message_moved')
          ), 0) AS incoming_today,
-         f.current_message_count AS current_count
+         COALESCE((
+           SELECT s.message_count
+           FROM folder_count_snapshots s
+           WHERE s.folder_id = f.id
+             AND s.mailbox_id = f.mailbox_id
+             AND s.data_origin = ?
+             AND s.captured_at >= ?
+             AND s.captured_at < ?
+           ORDER BY s.captured_at DESC
+           LIMIT 1
+         ), f.current_message_count) AS current_count
        FROM folders f
        JOIN mailboxes m ON m.id = f.mailbox_id
        JOIN companies c ON c.id = m.company_id
@@ -2022,6 +2036,7 @@ export class TrackingRepository {
              AND s.mailbox_id = f.mailbox_id
              AND s.data_origin = ?
              AND s.captured_at >= ?
+             AND s.captured_at < ?
            ORDER BY s.captured_at ASC
            LIMIT 1
          )
@@ -2033,7 +2048,7 @@ export class TrackingRepository {
          AND (? IS NULL OR f.id = ?)
        ORDER BY f.current_message_count DESC, f.full_path ASC`,
       [
-        filter.origin, filter.origin, dayStart, filter.origin,
+        filter.origin, dayEnd, filter.origin, dayStart, dayEnd, filter.origin, dayStart, dayEnd, filter.origin,
         filter.companyId ?? null, filter.companyId ?? null,
         filter.mailboxId ?? null, filter.mailboxId ?? null,
         filter.folderId ?? null, filter.folderId ?? null,
@@ -2045,9 +2060,10 @@ export class TrackingRepository {
       ? await this.db.all<{ captured_at: string; message_count: number }>(
           `SELECT captured_at, message_count
            FROM folder_count_snapshots
-           WHERE folder_id = ? AND mailbox_id = ? AND data_origin = ? AND captured_at >= ?
+           WHERE folder_id = ? AND mailbox_id = ? AND data_origin = ?
+             AND captured_at >= ? AND captured_at < ?
            ORDER BY captured_at ASC`,
-          [targetFolder.id, targetFolder.mailboxId, filter.origin, dayStart],
+          [targetFolder.id, targetFolder.mailboxId, filter.origin, dayStart, dayEnd],
         )
       : [];
 

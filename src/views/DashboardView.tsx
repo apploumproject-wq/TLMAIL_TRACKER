@@ -61,6 +61,13 @@ export function DashboardView({
   const [folderId, setFolderId] = useState('');
   const [eventType, setEventType] = useState<EventType | ''>('');
   const [periodDays, setPeriodDays] = useState(7);
+  const [selectedDate, setSelectedDate] = useState(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  });
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -84,8 +91,8 @@ export function DashboardView({
     setLoading(true);
     setError(null);
     try {
-      const localDayStart = new Date();
-      localDayStart.setHours(0, 0, 0, 0);
+      const [year, month, day] = selectedDate.split('-').map(Number);
+      const localDayStart = new Date(year, month - 1, day);
       const qs = new URLSearchParams({
         origin,
         periodDays: String(periodDays),
@@ -103,7 +110,7 @@ export function DashboardView({
     } finally {
       setLoading(false);
     }
-  }, [origin, companyId, mailboxId, folderId, eventType, periodDays]);
+  }, [origin, companyId, mailboxId, folderId, eventType, periodDays, selectedDate]);
 
   useEffect(() => {
     setCompanyId('');
@@ -140,7 +147,7 @@ export function DashboardView({
     <div className="space-y-6">
       {/* Barre de filtres */}
       <section className="bg-white border border-slate-200 rounded-xl p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end">
           <div>
             <label htmlFor="dash-company" className="block text-xs font-medium text-slate-600 mb-1">
               Entreprise
@@ -224,6 +231,19 @@ export function DashboardView({
           </div>
 
           <div>
+            <label htmlFor="dash-date" className="block text-xs font-medium text-slate-600 mb-1">
+              Date des relevés de stock
+            </label>
+            <input
+              id="dash-date"
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="w-full h-9 px-2.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
             <label htmlFor="dash-period" className="block text-xs font-medium text-slate-600 mb-1">
               Période (événements)
             </label>
@@ -249,7 +269,7 @@ export function DashboardView({
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Actualiser</span>
             </button>
-            {(companyId || mailboxId || folderId || eventType || periodDays !== 7) && (
+            {(companyId || mailboxId || folderId || eventType || periodDays !== 7 || selectedDate !== new Date().toLocaleDateString('en-CA')) && (
               <button
                 type="button"
                 onClick={() => {
@@ -258,6 +278,8 @@ export function DashboardView({
                   setFolderId('');
                   setEventType('');
                   setPeriodDays(7);
+                  const today = new Date();
+                  setSelectedDate(`${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`);
                 }}
                 title="Réinitialiser les filtres"
                 className="h-9 px-2.5 text-xs font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg whitespace-nowrap cursor-pointer"
@@ -366,9 +388,9 @@ export function DashboardView({
         <section className="space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">Évolution des dossiers aujourd'hui</h2>
+              <h2 className="text-base font-semibold text-slate-900">Évolution des dossiers — {new Date(`${selectedDate}T12:00:00`).toLocaleDateString('fr-FR')}</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Référence : stock relevé lors de la première synchronisation Outlook réussie de la journée (après minuit, heure locale).
+                Référence : stock relevé lors de la première synchronisation Outlook réussie à la date sélectionnée (heure locale).
               </p>
             </div>
             <div className="text-right">
@@ -384,7 +406,7 @@ export function DashboardView({
                   <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500">Boîte mail</th>
                   <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Au départ</th>
                   <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Entrés depuis</th>
-                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Maintenant</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Dernier relevé du jour</th>
                   <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">Sortis du dossier</th>
                 </tr>
               </thead>
@@ -428,7 +450,7 @@ export function DashboardView({
               </div>
             ) : data.dailyKpis.countHistory.length === 0 ? (
               <div className="h-24 flex items-center justify-center text-sm text-slate-500">
-                Aucun relevé historique disponible pour ce dossier aujourd'hui.
+                Aucun relevé historique disponible pour ce dossier à cette date.
               </div>
             ) : (
               <div className="h-64 w-full">
