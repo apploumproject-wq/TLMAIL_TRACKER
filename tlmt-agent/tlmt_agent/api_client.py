@@ -216,3 +216,16 @@ class TLMailApiClient:
     def get_status(self, token: str) -> dict:
         _, body = self._request_json("GET", "/api/agent/status", token=token)
         return body
+
+    def get_next_command(self, token: str) -> Optional[dict]:
+        _, body = self._request_json("GET", "/api/agent/commands/next", token=token)
+        command = body.get("command")
+        return command if isinstance(command, dict) else None
+
+    def complete_command(self, token: str, command_id: str, *, success: bool, message: str) -> None:
+        self._request_json(
+            "POST",
+            f"/api/agent/commands/{command_id}/complete",
+            token=token,
+            payload={"success": success, "message": message[:500]},
+        )
