@@ -321,7 +321,7 @@ export function DashboardView({
             </button>
             <button
               type="button"
-              onClick={() => void loadDashboard()
+              onClick={() => void loadDashboard()}
               className="flex-1 h-9 px-3 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
