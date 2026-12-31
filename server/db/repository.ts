@@ -714,6 +714,58 @@ export class TrackingRepository {
   // ---------------------------------------------------------------------------
   // Agents Windows
   // ---------------------------------------------------------------------------
+  async requestManualSync(agentId: string): Promise<{ id: string; status: string; requestedAt: string }> {
+    const agent = await this.db.get<{ id: string; status: string; last_seen_at: string | null; data_origin: DataOrigin }>(
+      'SELECT id, status, last_seen_at, data_origin FROM agents WHERE id = ?',
+      [agentId],
+    );
+    if (!agent || agent.data_origin !== 'real') throw new Error('Agent réel introuvable.');
+    const state = this.computeAgentState(agent.status, agent.last_seen_at);
+    if (state.computedStatus !== 'online') throw new Error('Le poste TLMT est hors ligne. La synchronisation ne peut pas être déclenchée.');
+    const active = await this.db.get<{ id: string; status: string; requested_at: string }>(
+      "SELECT id, status, requested_at FROM agent_commands WHERE agent_id = ? AND command_type = 'manual_sync' AND status IN ('pending', 'running') ORDER BY requested_at DESC LIMIT 1",
+      [agentId],
+    );
+    if (active) return { id: active.id, status: active.status, requestedAt: active.requested_at };
+    const id = generateId('cmd');
+    const requestedAt = new Date().toISOString();
+    await this.db.run(
+      "INSERT INTO agent_commands (id, agent_id, command_type, status, requested_at, updated_at) VALUES (?, ?, 'manual_sync', 'pending', ?, ?)",
+      [id, agentId, requestedAt, requestedAt],
+    );
+    return { id, status: 'pending', requestedAt };
+  }
+
+  async getManualSyncStatus(agentId: string): Promise<Record<string, unknown> | null> {
+    return this.db.get(
+      "SELECT id, status, requested_at AS requestedAt, started_at AS startedAt, completed_at AS completedAt, result_message AS message FROM agent_commands WHERE agent_id = ? AND command_type = 'manual_sync' ORDER BY requested_at DESC LIMIT 1",
+      [agentId],
+    );
+  }
+
+  async claimManualSync(agentId: string): Promise<{ id: string } | null> {
+    const pending = await this.db.get<{ id: string }>(
+      "SELECT id FROM agent_commands WHERE agent_id = ? AND command_type = 'manual_sync' AND status = 'pending' ORDER BY requested_at ASC LIMIT 1",
+      [agentId],
+    );
+    if (!pending) return null;
+    const now = new Date().toISOString();
+    const result = await this.db.run(
+      "UPDATE agent_commands SET status = 'running', started_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
+      [now, now, pending.id],
+    );
+    return result.changes === 1 ? pending : null;
+  }
+
+  async completeManualSync(agentId: string, commandId: string, success: boolean, message: string): Promise<boolean> {
+    const now = new Date().toISOString();
+    const result = await this.db.run(
+      "UPDATE agent_commands SET status = ?, completed_at = ?, updated_at = ?, result_message = ? WHERE id = ? AND agent_id = ? AND status = 'running'",
+      [success ? 'completed' : 'failed', now, now, message.slice(0, 500), commandId, agentId],
+    );
+    return result.changes === 1;
+  }
+
   async listAgents(origin: DataOrigin): Promise<AgentRecord[]> {
     const rows = await this.db.all<{
       id: string;
