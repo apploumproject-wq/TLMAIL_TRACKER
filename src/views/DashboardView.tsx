@@ -71,6 +71,10 @@ export function DashboardView({
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [manualSync, setManualSync] = useState<{ agentId: string; commandId: string; status: string; message?: string } | null>(null);
+  const [manualSyncBusy, setManualSyncBusy] = useState(false);
+  const [manualSyncError, setManualSyncError] = useState<string | null>(null);
+
 
   const loadFilters = useCallback(async () => {
     try {
@@ -126,6 +130,50 @@ export function DashboardView({
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard, refreshTick]);
+
+  useEffect(() => {
+    if (!manualSync || !['pending', 'running'].includes(manualSync.status)) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await apiRequest<{ command: { status: string; message?: string } }>(
+          `/api/agents/${manualSync.agentId}/manual-sync`,
+        );
+        if (!cancelled) setManualSync((current) => current ? { ...current, ...response.command } : current);
+      } catch (err) {
+        if (!cancelled) setManualSyncError(err instanceof Error ? err.message : 'Suivi de synchronisation indisponible.');
+      }
+    }, 2000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [manualSync]);
+
+  const requestManualSync = async () => {
+    setManualSyncBusy(true);
+    setManualSyncError(null);
+    try {
+      const response = await apiRequest<{ agents: Array<{ id: string; displayName: string; computedStatus: string }> }>(
+        '/api/agents?origin=real',
+      );
+      const onlineAgent = response.agents.find((agent) => agent.computedStatus === 'online');
+      if (!onlineAgent) throw new Error('Aucun poste TLMT n’est actuellement connecté.');
+      const queued = await apiRequest<{ command: { id: string; status: string } }>(
+        `/api/agents/${onlineAgent.id}/manual-sync`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      setManualSync({
+        agentId: onlineAgent.id,
+        commandId: queued.command.id,
+        status: queued.command.status,
+      });
+    } catch (err) {
+      setManualSyncError(err instanceof Error ? err.message : 'Impossible de déclencher la synchronisation.');
+    } finally {
+      setManualSyncBusy(false);
+    }
+  };
 
   const availableMailboxes = companyId
     ? mailboxes.filter((m) => m.companyId === companyId)
@@ -263,7 +311,17 @@ export function DashboardView({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void loadDashboard()}
+              onClick={() => void requestManualSync()}
+              disabled={manualSyncBusy || (manualSync !== null && ['pending', 'running'].includes(manualSync.status))}
+              className="flex-1 h-9 px-3 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+              title="Demander au poste TLMT connecté une synchronisation immédiate"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${manualSyncBusy || (manualSync && ['pending', 'running'].includes(manualSync.status)) ? 'animate-spin' : ''}`} />
+              <span>Synchroniser maintenant</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadDashboard()
               className="flex-1 h-9 px-3 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -294,6 +352,15 @@ export function DashboardView({
       {error && (
         <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
           {error}
+        </div>
+      )}
+      {manualSyncError && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">{manualSyncError}</div>
+      )}
+      {manualSync && (
+        <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-sm text-blue-800">
+          <strong>Synchronisation manuelle — {manualSync.status === 'pending' ? 'en attente du poste' : manualSync.status === 'running' ? 'en cours sur Outlook' : manualSync.status === 'completed' ? 'terminée' : 'échouée'}</strong>
+          {manualSync.message && <div className="mt-1">{manualSync.message}</div>}
         </div>
       )}
 
