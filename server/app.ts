@@ -660,9 +660,48 @@ app.get('/api/agent/status', requireAgent, async (req: AuthedRequest, res) => {
   });
 });
 
+app.get('/api/agent/commands/next', requireAgent, async (req: AuthedRequest, res) => {
+  const command = await repo.claimManualSync(req.currentAgent!.id);
+  res.json({ command });
+});
+
+app.post('/api/agent/commands/:id/complete', requireAgent, async (req: AuthedRequest, res) => {
+  const parsed = z.object({ success: z.boolean(), message: z.string().max(500).default('') }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Résultat de commande invalide.' });
+    return;
+  }
+  const updated = await repo.completeManualSync(
+    req.currentAgent!.id, req.params.id, parsed.data.success, parsed.data.message,
+  );
+  if (!updated) {
+    res.status(404).json({ error: 'Commande introuvable ou déjà terminée.' });
+    return;
+  }
+  res.json({ ok: true });
+});
+
 // -----------------------------------------------------------------------------
 // API Gestionnaire (authentification Bearer requise)
 // -----------------------------------------------------------------------------
+app.post('/api/agents/:id/manual-sync', requireUser, async (req, res) => {
+  try {
+    const command = await repo.requestManualSync(req.params.id);
+    res.status(202).json({ ok: true, command });
+  } catch (err) {
+    res.status(409).json({ error: err instanceof Error ? err.message : 'Impossible de demander la synchronisation.' });
+  }
+});
+
+app.get('/api/agents/:id/manual-sync', requireUser, async (req, res) => {
+  const command = await repo.getManualSyncStatus(req.params.id);
+  if (!command) {
+    res.status(404).json({ error: 'Aucune commande de synchronisation.' });
+    return;
+  }
+  res.json({ command });
+});
+
 app.get('/api/dashboard', requireUser, async (req, res) => {
   const origin = parseOrigin(req.query.origin);
   const periodDays = Number(req.query.periodDays) || 7;
