@@ -736,7 +736,14 @@ export class TrackingRepository {
     return { id, status: 'pending', requestedAt };
   }
 
-  async getManualSyncStatus(agentId: string): Promise<Record<string, unknown> | null> {
+  async getManualSyncStatus(agentId: string): Promise<{
+    id: string;
+    status: string;
+    requestedAt: string;
+    startedAt: string | null;
+    completedAt: string | null;
+    message: string | null;
+  } | null> {
     return this.db.get(
       "SELECT id, status, requested_at AS requestedAt, started_at AS startedAt, completed_at AS completedAt, result_message AS message FROM agent_commands WHERE agent_id = ? AND command_type = 'manual_sync' ORDER BY requested_at DESC LIMIT 1",
       [agentId],
