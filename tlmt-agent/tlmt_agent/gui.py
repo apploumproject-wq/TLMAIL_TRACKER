@@ -46,6 +46,7 @@ class AgentWorkerThread(threading.Thread):
         self._stop_event = threading.Event()
         self._next_detection = time.monotonic() + 10.0
         self._next_upload = time.monotonic() + 10.0
+        self._next_command_poll = time.monotonic() + 10.0
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -92,6 +93,34 @@ class AgentWorkerThread(threading.Thread):
                     cmd, payload = self.command_queue.get(timeout=1.0)
                 except queue.Empty:
                     now = time.monotonic()
+                    if now >= self._next_command_poll:
+                        self._next_command_poll = now + 5.0
+                        token = db.get_agent_token()
+                        if token:
+                            try:
+                                remote_command = engine.api.get_next_command(token)
+                                if remote_command and remote_command.get("id"):
+                                    command_id = str(remote_command["id"])
+                                    self._emit_message("info", "Synchronisation demandée depuis le tableau de bord…")
+                                    try:
+                                        result = engine.run_sync_cycle(upload_to_server=True, force_retry_pending=True)
+                                        message = (
+                                            f"Sync terminée : {result['mailboxesSynced']} boîte(s), "
+                                            f"{result['newMessages']} nouveau(x), {result['movedMessages']} déplacement(s), "
+                                            f"{result['pendingRemaining']} lot(s) en attente."
+                                        )
+                                        engine.api.complete_command(token, command_id, success=not result["offline"], message=message)
+                                        self._next_detection = time.monotonic() + 5 * 60
+                                        self._next_upload = time.monotonic() + (config.sync_interval_minutes * 60)
+                                        self._emit_message("info" if not result["offline"] else "error", message)
+                                    except Exception as command_error:
+                                        try:
+                                            engine.api.complete_command(token, command_id, success=False, message=str(command_error))
+                                        except Exception:
+                                            self.logger.exception("Impossible de confirmer l'échec de la commande distante")
+                                        self._emit_message("error", f"Synchronisation distante échouée : {command_error}")
+                            except Exception as poll_error:
+                                self.logger.debug("Vérification commande distante : %s", poll_error)
                     if now >= self._next_detection:
                         upload_due = now >= self._next_upload
                         try:
