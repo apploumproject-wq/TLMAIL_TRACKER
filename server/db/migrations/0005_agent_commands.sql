@@ -11,3 +11,6 @@ CREATE TABLE IF NOT EXISTS agent_commands (
   FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_agent_commands_pending ON agent_commands(agent_id, status, requested_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_commands_one_active
+ON agent_commands(agent_id, command_type)
+WHERE status IN ('pending', 'running');
